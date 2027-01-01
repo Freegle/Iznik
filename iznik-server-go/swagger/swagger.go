@@ -3334,19 +3334,20 @@ type storiesResponse struct {
 // swagger:route GET /story/{id} story getStory
 // Get story by ID
 //
-// Returns a single story by ID
+// Returns a single story by ID. A comma-separated list of up to 20 ids returns an array of stories in the
+// order asked, leaving out any that are missing or hidden, each with the author's publiclocation.
 //
 // Parameters:
 //   + name: id
 //     in: path
-//     description: Story ID
+//     description: Story ID, or comma-separated story IDs
 //     required: true
-//     type: integer
-//     format: int64
+//     type: string
 //
 // Responses:
 //
 //	200: storyResponse
+//	400: errorResponse
 //	404: errorResponse
 //
 // storyResponse is the response for a single story

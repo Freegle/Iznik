@@ -1247,12 +1247,13 @@ func SetupRoutes(app *fiber.App) {
 
 		// Single Story
 		// @Router /story/{id} [get]
-		// @Summary Get story by ID
-		// @Description Returns a single story by ID
+		// @Summary Get stories by ID
+		// @Description Returns a single story by ID. A comma-separated list of up to 20 ids returns an array in the order asked, leaving out stories that are missing or hidden, each with the author's publiclocation.
 		// @Tags story
 		// @Produce json
-		// @Param id path integer true "Story ID"
+		// @Param id path string true "Story ID, or comma-separated story IDs"
 		// @Success 200 {object} story.Story
+		// @Failure 400 {object} fiber.Error "No valid ids, or more than 20"
 		// @Failure 404 {object} fiber.Error "Story not found"
 		rg.Get("/story/:id", story.Single)
 

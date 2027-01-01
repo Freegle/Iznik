@@ -53,8 +53,14 @@ export const useGroupStore = defineStore('group', {
 
           try {
             const groups = await promise
-            if (Array.isArray(groups)) {
-              for (const group of groups) {
+            // A single id has no comma, so the API answers with one group rather than a list.
+            const answer = Array.isArray(groups)
+              ? groups
+              : groups
+                ? [groups]
+                : []
+            for (const group of answer) {
+              if (group?.id) {
                 this.list[group.id] = group
               }
             }

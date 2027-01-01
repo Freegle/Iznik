@@ -3369,7 +3369,7 @@ func TestPatchMessageExtendDeadlineClearsExpiredOutcome(t *testing.T) {
 	assert.Equal(t, int64(1), intendedCount, "intended outcome should exist before patch")
 
 	// PATCH with a future deadline — should clear only the Expired outcome.
-	futureDeadline := "2027-01-01"
+	futureDeadline := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
 	body, _ := json.Marshal(map[string]interface{}{
 		"id":       msgID,
 		"deadline": futureDeadline,

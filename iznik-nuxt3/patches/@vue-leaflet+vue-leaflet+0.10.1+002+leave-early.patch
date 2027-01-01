@@ -1,0 +1,40 @@
+diff --git a/node_modules/@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js b/node_modules/@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js
+index b49d56f..8c225b2 100644
+--- a/node_modules/@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js
++++ b/node_modules/@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js
+@@ -133,7 +133,7 @@ const ce = (e, o) => {
+     e,
+     D,
+     r
+-  ), i = () => n({ leafletObject: o.value }), u = () => s({ leafletObject: o.value }), d = {
++  ), i = () => n({ leafletObject: o.value }), u = () => o.value && s({ leafletObject: o.value }), d = {
+     ...l,
+     setAttribution(y) {
+       u(), o.value.options.attribution = y, e.visible && i();
+@@ -302,7 +302,7 @@ const ce = (e, o) => {
+     }
+   };
+   return R(() => {
+-    l({ leafletObject: o.value });
++    o.value && l({ leafletObject: o.value });
+   }), { options: r, methods: a };
+ }, Lt = /* @__PURE__ */ Object.freeze(/* @__PURE__ */ Object.defineProperty({
+   __proto__: null,
+@@ -812,7 +812,7 @@ const ce = (e, o) => {
+     }
+   };
+   return pe(() => {
+-    o.value.off();
++    o.value?.off();
+   }), { options: r, methods: l };
+ }, ot = (e, o, t, n) => e.extend({
+   initialize(s) {
+@@ -1317,7 +1317,7 @@ const We = {
+         addLayer(p) {
+           p.layerType !== void 0 && (n.layerControl === void 0 ? n.layersToAdd.push(p) : n.layersInControl.find(
+             (X) => $(X.leafletObject) === $(p.leafletObject)
+-          ) || (n.layerControl.addLayer(p), n.layersInControl.push(p))), p.visible !== !1 && n.leafletRef.addLayer(p.leafletObject);
++          ) || (n.layerControl.addLayer(p), n.layersInControl.push(p))), p.visible !== !1 && n.leafletRef._mapPane && n.leafletRef.addLayer(p.leafletObject);
+         },
+         removeLayer(p) {
+           p.layerType !== void 0 && (n.layerControl === void 0 ? n.layersToAdd = n.layersToAdd.filter(

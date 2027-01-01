@@ -20,6 +20,11 @@ vi.mock('~/composables/useMe', () => ({
 }))
 
 describe('MapGroup', () => {
+  it('asks for nothing itself: the list it is in fetches its communities together', () => {
+    createWrapper()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
   const mockGroup = {
     id: 1,
     namedisplay: 'Test Freegle Group',
@@ -86,11 +91,6 @@ describe('MapGroup', () => {
       mockGet.mockReturnValue({ ...mockGroup, onmap: false })
       const wrapper = createWrapper()
       expect(wrapper.find('.layout').exists()).toBe(false)
-    })
-
-    it('fetches group on mount', () => {
-      createWrapper({ id: 42 })
-      expect(mockFetch).toHaveBeenCalledWith(42, true)
     })
   })
 

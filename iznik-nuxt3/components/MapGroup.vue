@@ -64,9 +64,6 @@ const props = defineProps({
 const groupStore = useGroupStore()
 const { oneOfMyGroups } = useMe()
 
-// Fetch the full group so that we get the tagline.
-groupStore.fetch(props.id, true)
-
 const group = computed(() => {
   return groupStore?.get(props.id)
 })

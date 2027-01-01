@@ -8,6 +8,8 @@ const mockByGroupv2 = vi.fn()
 const mockAdd = vi.fn()
 const mockLove = vi.fn()
 const mockUnlove = vi.fn()
+const mockFetchMultiplev2 = vi.fn()
+const mockFetchPublicLocation = vi.fn()
 
 vi.mock('~/api', () => ({
   default: () => ({
@@ -19,6 +21,10 @@ vi.mock('~/api', () => ({
       add: mockAdd,
       love: mockLove,
       unlove: mockUnlove,
+      fetchMultiplev2: mockFetchMultiplev2,
+    },
+    user: {
+      fetchPublicLocation: mockFetchPublicLocation,
     },
   }),
 }))
@@ -288,6 +294,135 @@ describe('story store', () => {
     it('returns undefined for unknown id', () => {
       const store = useStoryStore()
       expect(store.byId(999)).toBeUndefined()
+    })
+  })
+
+  describe('fetchMultiple', () => {
+    let store
+    let userStore
+
+    function storiesFor(ids) {
+      return ids.map((id) => ({
+        id,
+        userid: 1000 + (id % 3),
+        headline: `Story ${id}`,
+        publiclocation: { display: `Place ${1000 + (id % 3)}` },
+      }))
+    }
+
+    beforeEach(async () => {
+      store = useStoryStore()
+      store.init({ public: {} })
+      const { useUserStore } = await import('~/stores/user')
+      userStore = useUserStore()
+      userStore.init({ public: {} })
+      mockFetchMultiplev2.mockImplementation((ids) =>
+        Promise.resolve(storiesFor(ids))
+      )
+      mockFetchv2.mockImplementation((id) =>
+        Promise.resolve({ id, headline: `Story ${id}` })
+      )
+      mockFetchPublicLocation.mockResolvedValue({ display: 'Elsewhere' })
+    })
+
+    it('fetches 10 stories in one call, and a concurrent fetch waits for it', async () => {
+      const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+      const batch = store.fetchMultiple(ids)
+      const one = store.fetch(4)
+      await batch
+      const story = await one
+
+      expect(mockFetchMultiplev2).toHaveBeenCalledTimes(1)
+      expect(mockFetchMultiplev2).toHaveBeenCalledWith(ids)
+      expect(mockFetchv2).not.toHaveBeenCalled()
+      expect(story.id).toBe(4)
+      expect(story.publiclocation).toBeUndefined()
+    })
+
+    it('asks for 45 stories in three calls of at most 20', async () => {
+      const ids = Array.from({ length: 45 }, (_, i) => i + 1)
+      await store.fetchMultiple(ids)
+
+      expect(mockFetchMultiplev2).toHaveBeenCalledTimes(3)
+      for (const call of mockFetchMultiplev2.mock.calls) {
+        expect(call[0].length).toBeLessThanOrEqual(20)
+      }
+      expect(Object.keys(store.list)).toHaveLength(45)
+    })
+
+    it('skips cached stories unless forced', async () => {
+      store.list[1] = { id: 1, headline: 'Cached' }
+      await store.fetchMultiple([1, 2, 3])
+      expect(mockFetchMultiplev2).toHaveBeenCalledWith([2, 3])
+
+      await store.fetchMultiple([1, 2], true)
+      expect(mockFetchMultiplev2).toHaveBeenLastCalledWith([1, 2])
+    })
+
+    it('fills the public place so the author needs no request of their own', async () => {
+      await store.fetchMultiple([1, 2, 3])
+
+      expect(userStore.locationList[1001]).toEqual({ display: 'Place 1001' })
+      const place = await userStore.fetchPublicLocation(1001)
+      expect(place.display).toBe('Place 1001')
+      expect(mockFetchPublicLocation).not.toHaveBeenCalled()
+    })
+
+    it('fetches each story on its own when the API answers with one object', async () => {
+      mockFetchMultiplev2.mockResolvedValue({ id: 1, headline: 'Story 1' })
+      const batch = store.fetchMultiple([1, 2])
+      const one = store.fetch(2)
+      await batch
+      const story = await one
+
+      expect(mockFetchv2).toHaveBeenCalledTimes(2)
+      expect(store.list[1].id).toBe(1)
+      expect(store.list[2].id).toBe(2)
+      expect(story.id).toBe(2)
+    })
+
+    it('asks for a chunk of one story with a single request', async () => {
+      await store.fetchMultiple([5])
+
+      expect(mockFetchMultiplev2).not.toHaveBeenCalled()
+      expect(mockFetchv2).toHaveBeenCalledTimes(1)
+      expect(store.list[5].id).toBe(5)
+    })
+
+    it('fetches each story on its own when the call fails', async () => {
+      mockFetchMultiplev2.mockRejectedValue(new Error('Old API'))
+      await store.fetchMultiple([1, 2])
+
+      expect(mockFetchv2).toHaveBeenCalledTimes(2)
+      expect(store.list[2].id).toBe(2)
+    })
+
+    it('fetchByAuthority asks for 20 stories in one call and keeps their order', async () => {
+      const ids = Array.from({ length: 20 }, (_, i) => 40 - i)
+      mockFetchStories.mockResolvedValue(ids)
+
+      const result = await store.fetchByAuthority(5, 20)
+
+      expect(mockFetchMultiplev2).toHaveBeenCalledTimes(1)
+      expect(mockFetchv2).not.toHaveBeenCalled()
+      expect(result.map((s) => s.id)).toEqual(ids)
+    })
+
+    it('the stories page makes 2 story calls and no place calls for its first 20', async () => {
+      const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+
+      // What pages/stories/[[groupid]].vue does on load and on the first loadMore, then what
+      // each StoryOne asks for as it renders.
+      await store.fetchMultiple(ids.slice(0, 10))
+      await store.fetchMultiple(ids.slice(10, 20))
+      for (const id of ids.slice(0, 20)) {
+        const story = await store.fetch(id)
+        await userStore.fetchPublicLocation(story.userid)
+      }
+
+      expect(mockFetchMultiplev2).toHaveBeenCalledTimes(2)
+      expect(mockFetchv2).not.toHaveBeenCalled()
+      expect(mockFetchPublicLocation).not.toHaveBeenCalled()
     })
   })
 })

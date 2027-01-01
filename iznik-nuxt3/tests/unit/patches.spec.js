@@ -1,6 +1,14 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { mount } from '@vue/test-utils'
+// The build that browsers run.
+import {
+  InjectionKeys,
+  LCircleMarker,
+  LMarker,
+  LTileLayer,
+} from '@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js'
 
 /**
  * The patch-package patches carry crash guards that production depends on.
@@ -87,11 +95,58 @@ describe('patch-package guards are applied', () => {
     }
   })
 
+  it.each([
+    [
+      'tile layer',
+      LTileLayer,
+      { url: 'https://tiles.example.com/{z}/{x}/{y}.png' },
+    ],
+    ['marker', LMarker, { latLng: [52, 0] }],
+    ['circle', LCircleMarker, { latLng: [52, 0] }],
+  ])(
+    'vue-leaflet: a page can be left before its map %s has loaded',
+    (_, part, props) => {
+      // Each part of a map makes its Leaflet object a moment after it is mounted. Leaving the page
+      // before then must not try to take off the map something that was never put on it.
+      const errors = []
+      const removeLayer = vi.fn()
+      // What the map gives its parts.
+      const provide = Object.fromEntries(
+        Object.values(InjectionKeys).map((key) => [key, () => {}])
+      )
+      provide[InjectionKeys.RemoveLayerInjection] = removeLayer
+      provide[InjectionKeys.UseGlobalLeafletInjection] = false
+
+      const wrapper = mount(part, {
+        props,
+        global: {
+          provide,
+          config: { errorHandler: (e) => errors.push(e.message) },
+        },
+      })
+
+      wrapper.unmount()
+
+      expect(errors).toEqual([])
+      expect(removeLayer).not.toHaveBeenCalled()
+    }
+  )
+
+  it('vue-leaflet: a map that has gone has nothing added to it', () => {
+    // Only the build that browsers run: the server never leaves a page. A map that has been removed
+    // has no panes.
+    const src = read('@vue-leaflet/vue-leaflet/dist/vue-leaflet.es.js')
+    expect(src).toContain(
+      'n.leafletRef._mapPane && n.leafletRef.addLayer(p.leafletObject)'
+    )
+  })
+
   it('every patch file matches the installed version of its package', () => {
     // patch-package silently skips a patch whose version does not match what is
     // installed, which un-applies every guard above on the next careless bump.
     for (const f of readdirSync(join(process.cwd(), 'patches'))) {
-      const m = f.match(/^(.+)\+(\d[^+]*)\.patch$/)
+      // A package with several patches has them numbered: name+1.2.3+001+what-it-does.patch
+      const m = f.match(/^(.+?)\+(\d[^+]*)(?:\+\d{3}\+[^+]+)?\.patch$/)
       expect(m, `unparseable patch filename ${f}`).toBeTruthy()
       const pkg = m[1].replace(/\+/g, '/').replace(/^@/, '@')
       const version = JSON.parse(read(pkg, 'package.json')).version
