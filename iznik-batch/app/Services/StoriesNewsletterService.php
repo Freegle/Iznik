@@ -38,7 +38,7 @@ class StoriesNewsletterService
         // Find the date of the last Stories newsletter — only include stories updated since then.
         $since = DB::table('newsletters')->where('type', 'Stories')->max('created');
 
-        // Get unsent stories ranked by vote count (likes), limited to MAX_STORIES.
+        // Get unsent stories ranked by how many people love them, limited to MAX_STORIES.
         // One row per story however many likes or images it has: the vote count is the number of
         // distinct likes, and a story with images is shown with its first one.
         $rawStories = DB::table('users_stories')
