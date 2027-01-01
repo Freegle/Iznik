@@ -131,6 +131,17 @@ describe('mapStyle', () => {
     expect(of('text')).toEqual(expect.arrayContaining(['Leeds', 'Manchester']))
   })
 
+  it('leaves reserves out from far off, where those at sea would be patches in the water', () => {
+    const colours = (z, kind) =>
+      mapStyle(pm)
+        .paintRules.filter((rule) => rule.dataLayer === 'landuse')
+        .filter((rule) => rule.filter(z, { props: { kind } })).length
+    for (const kind of ['nature_reserve', 'national_park', 'protected_area']) {
+      expect([kind, colours(7, kind), colours(8, kind)]).toEqual([kind, 0, 1])
+    }
+    expect(colours(7, 'residential')).toBe(1)
+  })
+
   it('writes street names a little larger close up', async () => {
     const font = async (zoom) => {
       for (const across of [0, 1, 2, 3]) {

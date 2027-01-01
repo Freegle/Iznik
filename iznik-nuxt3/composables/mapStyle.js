@@ -18,6 +18,9 @@ const COUNTRY = {
   urban_area: '#dfdbd7',
 }
 
+// From far off these say little, and a reserve at sea would be a pale patch in the water.
+const RESERVES = ['nature_reserve', 'national_park', 'protected_area']
+
 // Broad areas first, then what lies inside them.
 const AREAS = [
   {
@@ -306,7 +309,8 @@ export function mapStyle(pm) {
     symbolizer: new pm.PolygonSymbolizer({
       fill: (z, f) => kinds[f?.props.kind] ?? LAND,
     }),
-    filter: (z, f) => f.props.kind in kinds,
+    filter: (z, f) =>
+      f.props.kind in kinds && (z >= 8 || !RESERVES.includes(f.props.kind)),
   })
 
   const paintRules = [
