@@ -147,6 +147,15 @@ export function mapBackground({ add, remove }) {
 }
 
 async function ask(address, waiting) {
+  // Fetched at the same time as the answer, so that the map shows sooner. Optional, because there are always the
+  // pictures.
+  const code = Promise.all([
+    fetchOptional(() => import('protomaps-leaflet')),
+    fetchOptional(() => import('~/composables/mapStyle')),
+  ])
+  // With the drawn map switched off nobody waits for it, or minds if it cannot be had.
+  code.catch(() => {})
+
   let says
   try {
     const response = await twice(() => fetch(address))
@@ -176,14 +185,9 @@ async function ask(address, waiting) {
     }
   }
 
-  // Fetched only when there is a map to draw.
   waiting.for = 'the drawing code'
   try {
-    // Optional, because there are always the pictures.
-    const [pm, { mapStyle }] = await Promise.all([
-      fetchOptional(() => import('protomaps-leaflet')),
-      fetchOptional(() => import('~/composables/mapStyle')),
-    ])
+    const [pm, { mapStyle }] = await code
     return {
       tiles: `${new URL('.', address).href}${map}`,
       maxzoom: maxzoom ?? 14,
