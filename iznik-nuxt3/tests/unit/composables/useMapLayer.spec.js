@@ -194,9 +194,10 @@ describe('mapBackground', () => {
       },
     ],
   ])('uses the pictures when the answer is %s', async (_, says) => {
+    vi.useFakeTimers()
     vi.stubGlobal('fetch', server(says))
     const { map } = show()
-    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
     expect(map.map((l) => l.url)).toEqual([PICTURES])
     expect(leafletLayer).not.toHaveBeenCalled()
   })
@@ -305,12 +306,13 @@ describe('mapBackground', () => {
       'Failed to fetch',
     ],
   ])('tells Sentry once when %s', async (fault, says, detail) => {
+    vi.useFakeTimers()
     vi.stubGlobal('fetch', server(says))
     const first = show()
     show()
-    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
     show()
-    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
     expect(first.map.map((l) => l.url)).toEqual([PICTURES])
     expect(told()).toEqual([
       [
@@ -504,6 +506,101 @@ describe('mapBackground', () => {
     expect(captureMessage).not.toHaveBeenCalled()
   })
 
+  it('draws the map when its first question gets no answer once, as when a phone has just woken', async () => {
+    vi.useFakeTimers()
+    let times = 0
+    vi.stubGlobal(
+      'fetch',
+      server(() => {
+        if (!times++) throw new TypeError('Failed to fetch')
+        return on()
+      })
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+  })
+
+  // A tile whose data takes this long to arrive after the answer has started.
+  const slowTile = (ms, arrives = async () => 'data') => ({
+    ...tile(),
+    arrayBuffer: () =>
+      new Promise((resolve) => setTimeout(resolve, ms)).then(arrives),
+  })
+
+  it('gives a slow connection time to fetch the data before it expects a drawing', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => slowTile(15000))
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(0)
+    const data = map[0].options.url.getZxy(9, 1, 1)
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(await data).toEqual({ data: 'data' })
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+  })
+
+  it('tells Sentry, and shows the pictures, when the data is asked for and never comes', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => new Promise(() => {}))
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(0)
+    map[0].options.url.getZxy(9, 1, 1)
+    map[0].fire('tileloadstart')
+    await vi.advanceTimersByTimeAsync(19000)
+    expect(map[0].drawn).toBe(true)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(told().map(([fault, { extra }]) => [fault, extra.detail])).toEqual([
+      ['there was no map data', 'none in 20 seconds'],
+    ])
+  })
+
+  it('asks for the first data again when the connection drops half way through it', async () => {
+    vi.useFakeTimers()
+    let times = 0
+    vi.stubGlobal(
+      'fetch',
+      server(on, () =>
+        slowTile(100, async () => {
+          if (!times++) throw new TypeError('network error')
+          return 'data'
+        })
+      )
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(0)
+    const data = map[0].options.url.getZxy(9, 1, 1)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(await data).toEqual({ data: 'data' })
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+  })
+
+  it('tells Sentry nothing while nobody is looking at the page, and tells it when somebody does', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.stubGlobal(
+      'fetch',
+      server(() => json('<html>', false))
+    )
+    const { map } = show()
+    await flushPromises()
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(captureMessage).not.toHaveBeenCalled()
+    hidden.mockRestore()
+    show()
+    await flushPromises()
+    expect(captureMessage).toHaveBeenCalledTimes(1)
+  })
+
   it('tells Sentry of an error while drawing, and shows the pictures if nothing was drawn before it', async () => {
     const map = await undrawn()
     paint = async () => {
@@ -577,6 +674,7 @@ describe('mapBackground', () => {
   })
 
   it('tells Sentry nothing when the device is offline', async () => {
+    vi.useFakeTimers()
     vi.stubGlobal('navigator', { onLine: false })
     vi.stubGlobal(
       'fetch',
@@ -585,7 +683,7 @@ describe('mapBackground', () => {
       })
     )
     const { map } = show()
-    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1000)
     expect(map.map((l) => l.url)).toEqual([PICTURES])
     expect(captureMessage).not.toHaveBeenCalled()
   })

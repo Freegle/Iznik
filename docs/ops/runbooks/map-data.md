@@ -117,11 +117,11 @@ error for each kind of fault, once in a visit, named "Drawn map did not load:" a
 
 | Fault | What to look at |
 |---|---|
-| no answer from the map server | the map server, or the person's own connection |
+| no answer from the map server | the map server, or the person's own connection. It is asked twice before this is said |
 | the map server answered with an error, did not answer with JSON, or named a map we do not understand | `current.json` |
 | it took more than 3 seconds | the detail says whether it was waiting for the map server or for the drawing code. A few are slow connections |
 | the drawing code did not load, or failed | the website's own files, or the browser |
-| there was no map data | the map file, and the container `map-data`. The first request is made twice before this is said |
+| there was no map data | the map file, and the container `map-data`. It is asked for twice, or waited for 20 seconds, before this is said |
 | the map data came but nothing was drawn | the browser: it could not draw on a canvas |
 
 Nothing is reported when the drawn map is switched off, the device is offline, nobody is looking at the page, or the

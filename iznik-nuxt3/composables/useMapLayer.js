@@ -15,9 +15,10 @@ import { attribution, osmtile } from '~/composables/useMap'
 import { fetchOptional } from '~/composables/optionalCode'
 
 const WAIT_MS = 3000
-// How long after the last tile was asked for something must have been drawn.
+// How long after the last tile was asked for its data must have come, and then something must have been drawn.
+const DATA_MS = 20000
 const DRAW_MS = 10000
-// How long after the first request for data fails it is made again.
+// How long after a first request fails it is made again.
 const AGAIN_MS = 1000
 // The app can stay open for days, so the answer does not last for ever.
 const KEEP_MS = 5 * 60 * 1000
@@ -31,8 +32,9 @@ let askedAt = 0
 const reported = new Set()
 
 function report({ fault, detail }, address) {
+  if (reported.has(fault) || document.hidden) return
   // Without a connection no map loads, and nothing is wrong with this one. Search engines leave when they like.
-  if (reported.has(fault) || navigator.onLine === false || isCrawler()) return
+  if (navigator.onLine === false || isCrawler()) return
   reported.add(fault)
   whenSentryStarts(() =>
     Sentry.captureMessage(`Drawn map did not load: ${fault}`, {
@@ -49,6 +51,17 @@ function report({ fault, detail }, address) {
 function whenSentryStarts(send, looks = 600) {
   if (Sentry.getClient()) send()
   else if (looks) setTimeout(whenSentryStarts, 1000, send, looks - 1)
+}
+
+// A phone that is changing networks, or has just woken, can fail a request when nothing is wrong.
+async function twice(request, worthIt = () => true) {
+  try {
+    return await request()
+  } catch (e) {
+    if (!worthIt(e)) throw e
+    await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
+    return request()
+  }
 }
 
 // Nobody was looking at the page, or it was asleep, so that a timer says nothing about the map.
@@ -136,7 +149,7 @@ export function mapBackground({ add, remove }) {
 async function ask(address, waiting) {
   let says
   try {
-    const response = await fetch(address)
+    const response = await twice(() => fetch(address))
     if (!response.ok) {
       return {
         fault: 'the map server answered with an error',
@@ -198,52 +211,48 @@ function drawn({ tiles, maxzoom, layer }, { instead, tell, isGone }) {
     instead(problem)
   }
 
-  // A browser that has the data but cannot draw it would leave an empty box. The time starts again with each
-  // tile that is asked for, because somebody who keeps zooming stops them all before they are drawn.
+  // Data that never comes, or that the browser cannot draw, would leave an empty box. The time starts again with
+  // each tile that is asked for, because somebody who keeps zooming stops them all before they are drawn.
   const expectDrawing = () => {
     clearTimeout(clock)
-    if (!came || finished || gaveUp || isGone()) return
+    if (finished || gaveUp || isGone()) return
     const from = Date.now()
+    const wait = came ? DRAW_MS : DATA_MS
     clock = setTimeout(() => {
-      if (unseen(from, DRAW_MS)) expectDrawing()
-      else if (!finished) {
+      if (unseen(from, wait)) expectDrawing()
+      else if (came) {
         giveUp({ fault: 'the map data came but nothing was drawn' })
+      } else {
+        giveUp({ fault: 'there was no map data', detail: 'none in 20 seconds' })
       }
-    }, DRAW_MS)
+    }, wait)
   }
 
-  const get = async (url, signal) => {
-    const once = async () => {
-      const response = await fetch(url, { signal })
-      if (!response.ok) {
-        throw Object.assign(new Error(`Map data: HTTP ${response.status}`), {
-          status: response.status,
-        })
-      }
-      return response
+  const fetchTile = async (url, signal) => {
+    const response = await fetch(url, { signal })
+    if (!response.ok) {
+      throw Object.assign(new Error(`Map data: HTTP ${response.status}`), {
+        status: response.status,
+      })
     }
-    try {
-      return await once()
-    } catch (e) {
-      if (came || e.name === 'AbortError') throw e
-      // The first may have failed because a phone was changing networks.
-      await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
-      return once()
-    }
+    // Beyond the edge of the map there is nothing, which is not a fault.
+    if (response.status === 204) return undefined
+    return { data: await response.arrayBuffer() }
   }
 
   // Asking for the data here, and not in the library, is what shows when there is none: the library
   // would draw a blank map and say nothing.
   const getZxy = async (z, x, y, signal) => {
     try {
-      const response = await get(`${tiles}/${z}/${x}/${y}.mvt`, signal)
+      const tile = await twice(
+        () => fetchTile(`${tiles}/${z}/${x}/${y}.mvt`, signal),
+        (e) => !came && e.name !== 'AbortError'
+      )
       if (!came) {
         came = true
         expectDrawing()
       }
-      // Beyond the edge of the map there is nothing, which is not a fault.
-      if (response.status === 204) return undefined
-      return { data: await response.arrayBuffer() }
+      return tile
     } catch (e) {
       // One tile that fails is left out. But when none has come, or this map has been open so long
       // that its file has been replaced, there will be no more.
@@ -272,6 +281,7 @@ function drawn({ tiles, maxzoom, layer }, { instead, tell, isGone }) {
   map.on('tileloadstart', expectDrawing)
   map.on('tileload', () => {
     finished = true
+    clearTimeout(clock)
   })
 
   // The library does not catch its own errors, and Sentry leaves out any that come from a map's layers.
