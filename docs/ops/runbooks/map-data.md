@@ -119,7 +119,7 @@ error for each kind of fault, once in a visit, named "Drawn map did not load:" a
 |---|---|
 | no answer from the map server | the map server, or the person's own connection. It is asked twice before this is said |
 | the map server answered with an error, did not answer with JSON, or named a map we do not understand | `current.json` |
-| it took more than 3 seconds | the detail says whether it was waiting for the map server or for the drawing code. A few are slow connections |
+| it took more than 3 seconds | the answer from the map server and the drawing code are fetched together, and both must come in that time. The detail says which was still missing. A few are slow connections, or pages that are busy with adverts |
 | the drawing code did not load, or failed | the website's own files, or the browser |
 | there was no map data | the map file, and the container `map-data`. It is asked for twice, or waited for 20 seconds, before this is said |
 | the map data came but nothing was drawn | the browser: it could not draw on a canvas |

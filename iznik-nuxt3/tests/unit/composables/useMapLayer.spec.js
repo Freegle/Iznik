@@ -368,6 +368,33 @@ describe('mapBackground', () => {
     expect(fetchOptional).toHaveBeenCalledTimes(2)
   })
 
+  it('fetches the drawing code while it asks the map server, and not afterwards', () => {
+    vi.stubGlobal(
+      'fetch',
+      server(() => new Promise(() => {}))
+    )
+    show()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetchOptional).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not mind that the drawing code cannot be had when the drawn map is switched off', async () => {
+    vi.doMock('~/composables/mapStyle', () => {
+      throw new TypeError('no such file')
+    })
+    vi.resetModules()
+    ;({ mapBackground } = await import('~/composables/useMapLayer'))
+    vi.stubGlobal(
+      'fetch',
+      server(() => json({}))
+    )
+    const { map } = show()
+    await vi.waitFor(() => expect(map).toHaveLength(1))
+    await flushPromises()
+    expect(map[0].url).toBe(PICTURES)
+    expect(captureMessage).not.toHaveBeenCalled()
+  })
+
   it('tells Sentry, and shows the pictures, when the drawing code fails', async () => {
     vi.stubGlobal('fetch', server(on))
     leafletLayer.mockImplementationOnce(() => {
