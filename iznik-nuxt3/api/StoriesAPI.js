@@ -5,6 +5,11 @@ export default class StoriesAPI extends BaseAPI {
     return this.$getv2('/story/' + id, {}, logError)
   }
 
+  // Up to 20 ids. The answer is an array of the stories the caller may see, in the order asked.
+  fetchMultiplev2(ids) {
+    return this.$getv2('/story/' + ids.join(','), {}, false)
+  }
+
   listv2(params = {}) {
     return this.$getv2('/story', params)
   }

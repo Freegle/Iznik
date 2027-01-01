@@ -9,6 +9,7 @@
             key-field="id"
             empty-icon="book-open"
             empty-text="No stories yet."
+            @load-more="loadMore"
           >
             <template #header>
               <div class="page-header">
@@ -104,6 +105,20 @@ if (groupid.value) {
 }
 
 await Promise.all(p)
+
+// The page is drawn in the browser only, so ask there: a story hidden or deleted since a cached
+// copy of the page was made is then left out. ScrollGrid shows 10 at first and 10 more each time.
+const PAGE_SIZE = 10
+
+if (import.meta.client) {
+  await storyStore.fetchMultiple((storyStore.recent || []).slice(0, PAGE_SIZE))
+}
+
+function loadMore(count) {
+  storyStore.fetchMultiple(
+    (storyStore.recent || []).slice(count, count + PAGE_SIZE)
+  )
+}
 
 const group = computed(() => {
   return groupStore.get(groupid.value)

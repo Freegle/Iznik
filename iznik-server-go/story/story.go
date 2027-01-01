@@ -5,6 +5,8 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/freegle/iznik-server-go/auth"
@@ -43,27 +45,129 @@ type Story struct {
 	StoryURL      string          `json:"url"`
 }
 
+// StoryWithPlace is one story in the list form of GET /story/:ids, with the author's public place.
+type StoryWithPlace struct {
+	Story
+	Publiclocation user.Publiclocation `json:"publiclocation"`
+}
+
+// MaxStoriesPerRequest is the most ids GET /story/:ids accepts at once.
+const MaxStoriesPerRequest = 20
+
+// placeWorkers limits how many authors' places are worked out at once. Each takes two spatial lookups.
+const placeWorkers = 5
+
 func Single(c *fiber.Ctx) error {
+	idsParam := c.Params("id")
+	if strings.Contains(idsParam, ",") {
+		return multiple(c, idsParam)
+	}
+
+	id, _ := strconv.ParseUint(idsParam, 10, 64)
+	s, ok := loadStory(user.WhoAmI(c), id)
+	if !ok {
+		return fiber.NewError(fiber.StatusNotFound, "Not found")
+	}
+
+	return c.JSON(s)
+}
+
+// multiple returns the stories this caller may see, in the order asked. Missing and hidden ones are left out.
+func multiple(c *fiber.Ctx, idsParam string) error {
+	var ids []uint64
+	for _, part := range strings.Split(idsParam, ",") {
+		if id, err := strconv.ParseUint(strings.TrimSpace(part), 10, 64); err == nil && id > 0 {
+			ids = append(ids, id)
+		}
+	}
+
+	if len(ids) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "No valid ids")
+	}
+
+	if len(ids) > MaxStoriesPerRequest {
+		return fiber.NewError(fiber.StatusBadRequest, "Steady on")
+	}
+
+	myid := user.WhoAmI(c)
+	stories := make([]StoryWithPlace, 0, len(ids))
+	seen := make(map[uint64]bool)
+
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+
+		if s, ok := loadStory(myid, id); ok {
+			stories = append(stories, StoryWithPlace{Story: *s})
+		}
+	}
+
+	// Work out each author's place once, however many of their stories are here.
+	places := make(map[uint64]user.Publiclocation)
+	var authors []uint64
+	for _, s := range stories {
+		if _, done := places[s.Userid]; !done {
+			places[s.Userid] = user.Publiclocation{}
+			authors = append(authors, s.Userid)
+		}
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, placeWorkers)
+
+	for _, uid := range authors {
+		if uid == 0 {
+			continue
+		}
+
+		wg.Add(1)
+		slots <- struct{}{}
+		go func(uid uint64) {
+			defer wg.Done()
+			defer func() { <-slots }()
+			place := user.PublicLocationFor(uid)
+			mu.Lock()
+			places[uid] = place
+			mu.Unlock()
+		}(uid)
+	}
+
+	wg.Wait()
+
+	for i := range stories {
+		stories[i].Publiclocation = places[stories[i].Userid]
+	}
+
+	return c.JSON(stories)
+}
+
+// loadStory reads one story with its picture and link. ok is false when the story is missing, or hidden
+// from this caller: an unreviewed or non-public story is only visible to its author, a moderator of a
+// group the author belongs to, or admin/support, as List() and Group() only list reviewed, public ones.
+func loadStory(myid uint64, id uint64) (*Story, bool) {
 	var s Story
+
+	if id == 0 {
+		return nil, false
+	}
 
 	db := database.DBConn
 	db.Table("users_stories").
 		Select("users_stories.*, users_stories_images.id AS imageid, users_stories_images.archived AS imagearchived, users_stories_images.externaluid AS imageuid, users_stories_images.externalmods AS imagemods").
 		Joins("LEFT JOIN users_stories_images ON users_stories_images.storyid = users_stories.id").
-		Where("users_stories.id = ?", c.Params("id")).
+		Where("users_stories.id = ?", id).
 		Scan(&s)
 
 	if s.ID == 0 {
-		return fiber.NewError(fiber.StatusNotFound, "Not found")
+		return nil, false
 	}
 
-	// SECURITY: an unreviewed or non-public story is only visible to its author, a
-	// moderator of a group the author belongs to, or admin/support. This mirrors the
-	// `reviewed = 1 AND public = 1` filter that List() and Group() already enforce;
-	// Single() previously returned any story by id to anonymous callers.
 	if !(s.Public && s.Reviewed) {
-		if !canModStory(user.WhoAmI(c), s.ID) {
-			return fiber.NewError(fiber.StatusNotFound, "Not found")
+		if !canModStory(myid, s.ID) {
+			return nil, false
 		}
 	}
 
@@ -94,7 +198,7 @@ func Single(c *fiber.Ctx) error {
 
 	s.StoryURL = "https://" + os.Getenv("USER_SITE") + "/story/" + strconv.FormatUint(s.ID, 10)
 
-	return c.JSON(s)
+	return &s, true
 }
 
 func List(c *fiber.Ctx) error {

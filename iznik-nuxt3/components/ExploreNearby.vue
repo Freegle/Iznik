@@ -60,7 +60,7 @@
   </div>
 </template>
 <script setup>
-import { ref, computed, defineAsyncComponent, onMounted } from 'vue'
+import { ref, computed, watch, defineAsyncComponent, onMounted } from 'vue'
 import { useGroupStore } from '~/stores/group'
 import { useMe } from '~/composables/useMe'
 import { nearbyGroups } from '~/composables/useMap'
@@ -127,6 +127,18 @@ const nearby = computed(() => {
     isMember: (id) => oneOfMyGroups(id),
   })
 })
+
+// Each card draws from the summary list; ask for the full communities (tagline, picture)
+// together rather than one request per card.
+watch(
+  () => nearby.value.map((g) => g.id),
+  (ids) => {
+    if (ids.length) {
+      groupStore.fetchBatch(ids)
+    }
+  },
+  { immediate: true }
+)
 
 function placeSelected(selected) {
   place.value = selected
