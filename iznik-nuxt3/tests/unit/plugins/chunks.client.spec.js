@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { doWithout } from '~/composables/optionalCode'
+import { fetchOptional } from '~/composables/optionalCode'
 
 const { reloadNuxtApp, misc } = vi.hoisted(() => ({
   reloadNuxtApp: vi.fn(),
@@ -11,6 +11,8 @@ vi.mock('#app', () => ({
 }))
 vi.mock('~/stores/misc', () => ({ useMiscStore: () => misc }))
 
+const aMoment = () => new Promise((resolve) => setTimeout(resolve))
+
 describe('a piece of the site that cannot be fetched', () => {
   let missing
   beforeEach(async () => {
@@ -21,26 +23,47 @@ describe('a piece of the site that cannot be fetched', () => {
     plugin.setup({ hook: (_, handler) => (missing = handler) })
   })
 
-  it('reloads the page, in case there has been a new release', async () => {
-    await missing({ error: new TypeError('no such file') })
-    expect(reloadNuxtApp).toHaveBeenCalledTimes(1)
+  it('reloads the page, in case there has been a new release', () => {
+    missing({ error: new TypeError('no such file') })
+    // At once: until it says that it is leaving, the errors that follow go to Sentry.
     expect(misc.unloading).toBe(true)
-  })
-
-  it('reloads only once', async () => {
-    await missing({ error: new TypeError('no such file') })
-    await missing({ error: new TypeError('nor this') })
     expect(reloadNuxtApp).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves the page alone when whoever asked for it can do without', async () => {
+  it('reloads only once', () => {
+    missing({ error: new TypeError('no such file') })
+    missing({ error: new TypeError('nor this') })
+    expect(reloadNuxtApp).toHaveBeenCalledTimes(1)
+  })
+
+  // The site hears of it just before whoever asked for the piece.
+  const fails = (error) => () => {
+    missing({ error })
+    return Promise.reject(error)
+  }
+
+  it('leaves the page alone when the piece was optional', async () => {
     const error = new TypeError('no such file')
-    const handled = missing({ error })
-    // The one who asked hears of it just after the site does.
-    await Promise.resolve()
-    doWithout(error)
-    await handled
+    await expect(fetchOptional(fails(error))).rejects.toBe(error)
+    await aMoment()
     expect(reloadNuxtApp).not.toHaveBeenCalled()
     expect(misc.unloading).toBe(false)
+  })
+
+  it('reloads for any other piece that is missing meanwhile', async () => {
+    let arrives
+    const optional = fetchOptional(() => new Promise((r) => (arrives = r)))
+    missing({ error: new TypeError('no such file') })
+    await aMoment()
+    expect(reloadNuxtApp).toHaveBeenCalledTimes(1)
+    arrives('the code')
+    expect(await optional).toBe('the code')
+  })
+
+  it('reloads at once again after an optional piece has failed', async () => {
+    await fetchOptional(fails(new TypeError('no such file'))).catch(() => {})
+    await aMoment()
+    missing({ error: new TypeError('nor this') })
+    expect(reloadNuxtApp).toHaveBeenCalledTimes(1)
   })
 })

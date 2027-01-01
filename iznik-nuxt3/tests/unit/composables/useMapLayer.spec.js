@@ -29,8 +29,10 @@ const STYLE = vi.hoisted(() => ({
   }),
 }))
 vi.mock('~/composables/mapStyle', () => STYLE)
-const { doWithout } = vi.hoisted(() => ({ doWithout: vi.fn() }))
-vi.mock('~/composables/optionalCode', () => ({ doWithout }))
+const { fetchOptional } = vi.hoisted(() => ({
+  fetchOptional: vi.fn((load) => load()),
+}))
+vi.mock('~/composables/optionalCode', () => ({ fetchOptional }))
 
 const ADDRESS = 'https://tiles.test/map/current.json'
 const PICTURES = 'https://tiles.test/tile/{z}/{x}/{y}.png'
@@ -63,7 +65,7 @@ describe('mapBackground', () => {
     vi.resetModules()
     leafletLayer.mockClear()
     captureMessage.mockClear()
-    doWithout.mockClear()
+    fetchOptional.mockClear()
     getClient.mockReturnValue({})
     paint = async () => {}
     config = { OSM_MAP: ADDRESS, OSM_TILE: PICTURES }
@@ -360,8 +362,8 @@ describe('mapBackground', () => {
     expect(told().map(([fault]) => fault)).toEqual([
       'the drawing code did not load',
     ])
-    // Otherwise the site would reload the page, in case of a new release.
-    expect(doWithout).toHaveBeenCalledTimes(1)
+    // Otherwise the site would reload the page, in case of a new release. Both pieces, as both can be missing.
+    expect(fetchOptional).toHaveBeenCalledTimes(2)
   })
 
   it('tells Sentry, and shows the pictures, when the drawing code fails', async () => {

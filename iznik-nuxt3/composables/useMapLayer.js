@@ -12,7 +12,7 @@
 import * as Sentry from '@sentry/vue'
 import { isCrawler } from '~/composables/useImageFailureDiagnostics'
 import { attribution, osmtile } from '~/composables/useMap'
-import { doWithout } from '~/composables/optionalCode'
+import { fetchOptional } from '~/composables/optionalCode'
 
 const WAIT_MS = 3000
 // How long after the last tile was asked for something must have been drawn.
@@ -166,14 +166,10 @@ async function ask(address, waiting) {
   // Fetched only when there is a map to draw.
   waiting.for = 'the drawing code'
   try {
-    // There are always the pictures, so the site need not reload the page to look for a new release.
-    const optional = (e) => {
-      doWithout(e)
-      throw e
-    }
+    // Optional, because there are always the pictures.
     const [pm, { mapStyle }] = await Promise.all([
-      import('protomaps-leaflet').catch(optional),
-      import('~/composables/mapStyle').catch(optional),
+      fetchOptional(() => import('protomaps-leaflet')),
+      fetchOptional(() => import('~/composables/mapStyle')),
     ])
     return {
       tiles: `${new URL('.', address).href}${map}`,

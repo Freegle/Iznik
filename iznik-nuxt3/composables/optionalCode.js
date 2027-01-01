@@ -1,11 +1,20 @@
 // When a piece of the site's own code cannot be fetched, plugins/chunks.client.js reloads the page, in case there has
-// been a new release. That is too much for a piece that there is something to use in place of. Whoever asked for such
-// a piece passes the error here, and the page stays as it is.
-const errors = new WeakSet()
+// been a new release. That is too much for a piece that there is something to use in place of. Fetch such a piece
+// with fetchOptional(), and the page stays as it is.
+const failed = new WeakSet()
+let onTheirWay = 0
 
-export function doWithout(error) {
-  if (error instanceof Object) errors.add(error)
+export async function fetchOptional(load) {
+  onTheirWay++
+  try {
+    return await load()
+  } catch (e) {
+    if (e instanceof Object) failed.add(e)
+    throw e
+  } finally {
+    onTheirWay--
+  }
 }
 
-export const isDoneWithout = (error) =>
-  error instanceof Object && errors.has(error)
+export const anyOnTheirWay = () => onTheirWay > 0
+export const wasOptional = (error) => failed.has(error)
