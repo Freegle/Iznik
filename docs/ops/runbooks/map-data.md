@@ -121,11 +121,11 @@ error for each kind of fault, once in a visit, named "Drawn map did not load:" a
 | the map server answered with an error, did not answer with JSON, or named a map we do not understand | `current.json` |
 | it took more than 3 seconds | the detail says whether it was waiting for the map server or for the drawing code. A few are slow connections |
 | the drawing code did not load, or failed | the website's own files, or the browser |
-| there was no map data | the map file, and the container `map-data` |
+| there was no map data | the map file, and the container `map-data`. The first request is made twice before this is said |
 | the map data came but nothing was drawn | the browser: it could not draw on a canvas |
 
-Nothing is reported when the drawn map is switched off, when the device is offline, or when a new map file replaces the
-one that an open page is using.
+Nothing is reported when the drawn map is switched off, the device is offline, nobody is looking at the page, or the
+visitor is a search engine. Nor is the weekly change, when a new map file replaces the one that an open page is using.
 
 If the switch is on and `--check` is happy, the usual cause of "no answer" is an extra header on the request for the map.
 The browser then asks the map server for permission first (`OPTIONS`) and gets a 405. Sentry did this until

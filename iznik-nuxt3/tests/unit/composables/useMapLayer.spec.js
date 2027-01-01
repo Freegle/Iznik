@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { captureMessage } = vi.hoisted(() => ({ captureMessage: vi.fn() }))
 vi.mock('@sentry/vue', () => ({ captureMessage }))
-// `finish` is the library saying that it has drawn one piece of the map.
+// `tileloadstart` is the map asking for a tile, and `tileload` is the library saying that it has drawn one.
+let paint = async () => {}
 const leafletLayer = vi.fn((options) => {
-  const layer = { drawn: true, options, finish: () => {} }
-  layer.on = vi.fn((event, done) => {
-    if (event === 'tileload') layer.finish = done
-  })
-  return layer
+  const heard = {}
+  return {
+    drawn: true,
+    options,
+    on: (event, listener) => (heard[event] = listener),
+    fire: (event) => heard[event]?.(),
+    renderTile: (...tile) => paint(...tile),
+  }
 })
 vi.mock('protomaps-leaflet', () => ({ leafletLayer }))
 const STYLE = vi.hoisted(() => ({
@@ -54,6 +58,7 @@ describe('mapBackground', () => {
     vi.resetModules()
     leafletLayer.mockClear()
     captureMessage.mockClear()
+    paint = async () => {}
     config = { OSM_MAP: ADDRESS, OSM_TILE: PICTURES }
     globalThis.__testRuntimeConfig = () => ({ public: config })
     vi.stubGlobal('useRuntimeConfig', () => ({ public: config }))
@@ -215,6 +220,7 @@ describe('mapBackground', () => {
   })
 
   it('puts the pictures in its place when there is no data, on this map and the next', async () => {
+    vi.useFakeTimers()
     vi.stubGlobal(
       'fetch',
       server(on, () => tile(502))
@@ -222,8 +228,12 @@ describe('mapBackground', () => {
     const { map } = show()
     await flushPromises()
     const { getZxy } = map[0].options.url
-    await expect(getZxy(9, 1, 1)).rejects.toThrow('502')
-    await expect(getZxy(9, 1, 2)).rejects.toThrow('502')
+    const tiles = Promise.allSettled([getZxy(9, 1, 1), getZxy(9, 1, 2)])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await tiles).map((t) => t.reason.message)).toEqual([
+      'Map data: HTTP 502',
+      'Map data: HTTP 502',
+    ])
     expect(map.map((l) => l.url)).toEqual([PICTURES])
     const next = show()
     await flushPromises()
@@ -367,13 +377,15 @@ describe('mapBackground', () => {
       },
     ],
   ])('tells Sentry once when there is no data: %s', async (detail, gives) => {
+    vi.useFakeTimers()
     vi.stubGlobal('fetch', server(on, gives))
-    const one = show()
-    const two = show()
+    const maps = [show(), show()]
     await flushPromises()
-    for (const { map } of [one, two]) {
-      await expect(map[0].options.url.getZxy(9, 1, 1)).rejects.toThrow()
-    }
+    const tiles = Promise.allSettled(
+      maps.map(({ map }) => map[0].options.url.getZxy(9, 1, 1))
+    )
+    await vi.advanceTimersByTimeAsync(1000)
+    await tiles
     expect(told().map(([fault, { extra }]) => [fault, extra.detail])).toEqual([
       ['there was no map data', detail],
     ])
@@ -394,6 +406,111 @@ describe('mapBackground', () => {
     ])
   })
 
+  // A map that has its data and has drawn nothing yet.
+  const undrawn = async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', server(on))
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(0)
+    await map[0].options.url.getZxy(9, 1, 1)
+    return map
+  }
+
+  it('waits for somebody who keeps zooming, which stops each piece before it is drawn', async () => {
+    const map = await undrawn()
+    for (let i = 0; i < 6; i++) {
+      await vi.advanceTimersByTimeAsync(5000)
+      map[0].fire('tileloadstart')
+    }
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(captureMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not count the time when the page is hidden, or the phone asleep', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    const map = await undrawn()
+    await vi.advanceTimersByTimeAsync(60000)
+    hidden.mockReturnValue(false)
+    vi.setSystemTime(Date.now() + 3600000)
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(captureMessage).toHaveBeenCalledTimes(1)
+    hidden.mockRestore()
+  })
+
+  it('keeps the drawn map when the first request fails once, as when a phone changes network', async () => {
+    vi.useFakeTimers()
+    let times = 0
+    vi.stubGlobal(
+      'fetch',
+      server(on, () => {
+        if (!times++) throw new TypeError('Failed to fetch')
+        return tile()
+      })
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(0)
+    const data = map[0].options.url.getZxy(9, 1, 1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await data).toEqual({ data: 'data' })
+    expect(map[0].drawn).toBe(true)
+    expect(captureMessage).not.toHaveBeenCalled()
+  })
+
+  it('tells Sentry of an error while drawing, and shows the pictures if nothing was drawn before it', async () => {
+    const map = await undrawn()
+    paint = async () => {
+      throw new Error('bad shape')
+    }
+    await map[0].renderTile()
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(told().map(([fault, { extra }]) => [fault, extra.detail])).toEqual([
+      ['the drawing code failed', 'bad shape'],
+    ])
+  })
+
+  it('keeps a map that is partly drawn when a later piece has an error, and tells Sentry', async () => {
+    const map = await undrawn()
+    const [layer] = map
+    layer.fire('tileload')
+    paint = async () => {
+      throw new Error('bad shape')
+    }
+    await layer.renderTile()
+    await layer.renderTile()
+    expect(map).toEqual([layer])
+    expect(told().map(([fault]) => fault)).toEqual(['the drawing code failed'])
+  })
+
+  it.each([
+    ['hidden', () => vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)],
+    [
+      'opened by a search engine',
+      () =>
+        vi
+          .spyOn(navigator, 'userAgent', 'get')
+          .mockReturnValue('Mozilla/5.0 (compatible; Examplebot/2.1)'),
+    ],
+  ])('tells Sentry nothing when the page is %s', async (_, arrange) => {
+    const arranged = arrange()
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      server(() => new Promise(() => {}))
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(captureMessage).not.toHaveBeenCalled()
+    arranged.mockRestore()
+  })
+
   it('tells Sentry nothing when the map is drawn', async () => {
     vi.useFakeTimers()
     vi.stubGlobal('fetch', server(on))
@@ -401,7 +518,7 @@ describe('mapBackground', () => {
     await vi.advanceTimersByTimeAsync(0)
     const [layer] = map
     await layer.options.url.getZxy(9, 1, 1)
-    layer.finish()
+    layer.fire('tileload')
     await vi.advanceTimersByTimeAsync(60000)
     expect(map).toEqual([layer])
     expect(captureMessage).not.toHaveBeenCalled()
@@ -445,7 +562,7 @@ describe('mapBackground', () => {
     await left.map[0].options.url.getZxy(9, 1, 1)
     left.stop()
     await open.map[0].options.url.getZxy(9, 1, 1)
-    open.map[0].finish()
+    open.map[0].fire('tileload')
     gives = () => tile(404)
     await expect(open.map[0].options.url.getZxy(9, 1, 2)).rejects.toThrow('404')
     await vi.advanceTimersByTimeAsync(20000)

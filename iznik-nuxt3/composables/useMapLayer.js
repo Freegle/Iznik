@@ -10,11 +10,14 @@
 //
 // To tell which kind a map is: the corner of a drawn one credits ESA as well as OpenStreetMap.
 import * as Sentry from '@sentry/vue'
+import { isCrawler } from '~/composables/useImageFailureDiagnostics'
 import { attribution, osmtile } from '~/composables/useMap'
 
 const WAIT_MS = 3000
-// How long after the first data arrives something must have been drawn.
+// How long after the last tile was asked for something must have been drawn.
 const DRAW_MS = 10000
+// How long after the first request for data fails it is made again.
+const AGAIN_MS = 1000
 // The app can stay open for days, so the answer does not last for ever.
 const KEEP_MS = 5 * 60 * 1000
 
@@ -27,8 +30,8 @@ let askedAt = 0
 const reported = new Set()
 
 function report({ fault, detail }, address) {
-  // Without a connection no map loads, and nothing is wrong with this one.
-  if (reported.has(fault) || navigator.onLine === false) return
+  // Without a connection no map loads, and nothing is wrong with this one. Search engines leave when they like.
+  if (reported.has(fault) || navigator.onLine === false || isCrawler()) return
   reported.add(fault)
   Sentry.captureMessage(`Drawn map did not load: ${fault}`, {
     level: 'error',
@@ -38,18 +41,20 @@ function report({ fault, detail }, address) {
   })
 }
 
+// Nobody was looking at the page, or it was asleep, so that a timer says nothing about the map.
+const unseen = (since, ms) => document.hidden || Date.now() - since > ms * 2
+
 // What to draw, or {} when the drawn map is switched off, or what went wrong as {fault, detail}.
 function whichMap(address) {
   if (!answer || Date.now() - askedAt > KEEP_MS) {
     askedAt = Date.now()
+    const from = askedAt
     const waiting = { for: 'the map server' }
     // The limit covers the drawing code too, so that a slow connection does not leave an empty box.
     const late = new Promise((resolve) =>
       setTimeout(() => {
-        // Called much later than it asked to be, the phone was asleep meanwhile, which is not a fault.
-        const slept = Date.now() - askedAt > WAIT_MS * 2
         resolve(
-          slept
+          unseen(from, WAIT_MS)
             ? {}
             : {
                 fault: 'it took more than 3 seconds',
@@ -90,9 +95,11 @@ export function mapBackground({ add, remove }) {
     )
 
   const { OSM_MAP: address } = useRuntimeConfig().public
+  const tell = (problem) => {
+    if (!gone) report(problem, address)
+  }
   const instead = (problem) => {
-    if (gone) return
-    if (problem) report(problem, address)
+    if (problem) tell(problem)
     pictures()
   }
 
@@ -102,7 +109,7 @@ export function mapBackground({ add, remove }) {
     whichMap(address).then((map) => {
       if (!map.layer) return instead(map.fault && map)
       try {
-        show(drawn(map, instead, () => gone))
+        show(drawn(map, { instead, tell, isGone: () => gone }))
       } catch (e) {
         instead({ fault: 'the drawing code failed', detail: e.message })
       }
@@ -163,10 +170,11 @@ async function ask(address, waiting) {
   }
 }
 
-function drawn({ tiles, maxzoom, layer }, instead, isGone) {
+function drawn({ tiles, maxzoom, layer }, { instead, tell, isGone }) {
   let came = false
   let gaveUp = false
   let finished = false
+  let clock = null
 
   const giveUp = (problem) => {
     // Nothing can be told from a map that was left while it was loading.
@@ -179,24 +187,48 @@ function drawn({ tiles, maxzoom, layer }, instead, isGone) {
     instead(problem)
   }
 
-  // Asking for the data here, and not in the library, is what shows when there is none: the library
-  // would draw a blank map and say nothing.
-  const getZxy = async (z, x, y, signal) => {
-    try {
-      const response = await fetch(`${tiles}/${z}/${x}/${y}.mvt`, { signal })
+  // A browser that has the data but cannot draw it would leave an empty box. The time starts again with each
+  // tile that is asked for, because somebody who keeps zooming stops them all before they are drawn.
+  const expectDrawing = () => {
+    clearTimeout(clock)
+    if (!came || finished || gaveUp || isGone()) return
+    const from = Date.now()
+    clock = setTimeout(() => {
+      if (unseen(from, DRAW_MS)) expectDrawing()
+      else if (!finished) {
+        giveUp({ fault: 'the map data came but nothing was drawn' })
+      }
+    }, DRAW_MS)
+  }
+
+  const get = async (url, signal) => {
+    const once = async () => {
+      const response = await fetch(url, { signal })
       if (!response.ok) {
         throw Object.assign(new Error(`Map data: HTTP ${response.status}`), {
           status: response.status,
         })
       }
+      return response
+    }
+    try {
+      return await once()
+    } catch (e) {
+      if (came || e.name === 'AbortError') throw e
+      // The first may have failed because a phone was changing networks.
+      await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
+      return once()
+    }
+  }
+
+  // Asking for the data here, and not in the library, is what shows when there is none: the library
+  // would draw a blank map and say nothing.
+  const getZxy = async (z, x, y, signal) => {
+    try {
+      const response = await get(`${tiles}/${z}/${x}/${y}.mvt`, signal)
       if (!came) {
         came = true
-        // Otherwise a browser that cannot draw it would leave an empty box.
-        setTimeout(() => {
-          if (!finished) {
-            giveUp({ fault: 'the map data came but nothing was drawn' })
-          }
-        }, DRAW_MS)
+        expectDrawing()
       }
       // Beyond the edge of the map there is nothing, which is not a fault.
       if (response.status === 204) return undefined
@@ -226,8 +258,21 @@ function drawn({ tiles, maxzoom, layer }, instead, isGone) {
     // Sharper than this cannot be seen, and costs an old phone a lot of memory.
     devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2),
   })
+  map.on('tileloadstart', expectDrawing)
   map.on('tileload', () => {
     finished = true
   })
+
+  // The library does not catch its own errors, and Sentry leaves out any that come from a map's layers.
+  const draw = map.renderTile
+  map.renderTile = async function (...tile) {
+    try {
+      await draw.apply(this, tile)
+    } catch (e) {
+      const problem = { fault: 'the drawing code failed', detail: e.message }
+      if (finished) tell(problem)
+      else giveUp(problem)
+    }
+  }
   return map
 }
