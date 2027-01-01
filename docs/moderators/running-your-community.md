@@ -84,7 +84,8 @@ already read and copy those.
 - **Stories** (`/members/stories`) is a queue of member-submitted "why I freegle"
   stories. Review, edit lightly, and approve or decline them.
 - **Newsletter** (`/members/newsletter`, needs the Newsletter permission) reviews stories
-  destined for the newsletter specifically.
+  destined for the newsletter specifically. The newsletter goes out on the 12th of each month
+  with up to ten of them, the ones most people have loved on the Stories page.
 
 ## Events and volunteering
 

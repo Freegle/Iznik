@@ -46,7 +46,6 @@ class DescribesMemberContentEnumerationTest extends TestCase
         \App\Mail\Message\DeadlineReached::class,
         \App\Mail\Ripple\RippleIntroMail::class,
         \App\Mail\Stories\StoriesNewsletterMail::class,
-        \App\Mail\Stories\StoriesToCentralMail::class,
         \App\Mail\Volunteering\VolunteeringDigestMail::class,
         \App\Mail\Volunteering\VolunteeringRenewMail::class,
         \App\Mail\Event\EventsDigestMail::class,

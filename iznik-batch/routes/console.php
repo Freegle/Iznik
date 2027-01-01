@@ -2096,14 +2096,6 @@ Schedule::command('newsfeed:generate-link-previews')
 // STORIES
 // =============================================================================
 
-// Send unreviewed stories to central team for newsletter voting.
-// V1: cron/stories_tocentral.php (weekly, Friday 14:00)
-Schedule::command('stories:send-to-central')
-    ->weeklyOn(5, '14:00')
-    ->withoutOverlapping(360)
-    ->appendOutputTo(cronLog('stories:send-to-central'))
-    ->runInBackground();
-
 // Send the stories newsletter to all eligible Freegle members.
 // V1: cron/stories_newsletter.php (monthly, 12th 23:00)
 Schedule::command('stories:newsletter')
