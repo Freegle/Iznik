@@ -1914,6 +1914,31 @@ class IncomingMailServiceTest extends TestCase
         return DB::table('chat_messages')->where('chatid', $chat->id)->count();
     }
 
+    public function test_a_former_moderators_email_reply_to_the_volunteers_chat_creates_no_message(): void
+    {
+        Mail::fake();
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+        DB::table('memberships')->where('userid', $moderator->id)->where('groupid', $chat->groupid)
+            ->update(['role' => Membership::ROLE_MEMBER]);
+
+        $result = $this->replyByEmail($moderator, $chat);
+
+        $this->assertSame(RoutingResult::DROPPED, $result);
+        $this->assertSame(0, $this->chatMessageCount($chat));
+    }
+
+    public function test_the_member_and_a_current_moderator_can_still_reply_to_the_volunteers_chat_by_email(): void
+    {
+        [$member, $moderator, $chat] = $this->user2ModChat(memberIsTrashNothing: false);
+        $this->createMembership($member, Group::find($chat->groupid));
+        DB::table('chat_roster')->insertOrIgnore(['chatid' => $chat->id, 'userid' => $moderator->id]);
+
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($member, $chat));
+        $this->assertNotSame(RoutingResult::DROPPED, $this->replyByEmail($moderator, $chat));
+        $this->assertSame(2, $this->chatMessageCount($chat));
+    }
+
     public function test_a_moderators_email_reply_into_a_closed_chat_creates_no_message(): void
     {
         Mail::fake();
@@ -4883,76 +4908,145 @@ class IncomingMailServiceTest extends TestCase
     }
 
     // ========================================
-    // Fix #6: addEmailToUser (email forwarding)
+    // Sender addresses are not added to accounts
     // ========================================
 
-    public function test_replyto_adds_unknown_sender_email_to_user_profile(): void
+    private function addressHolder(string $email): ?int
     {
-        $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
-        $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
-        $group = $this->createTestGroup();
-        $this->createMembership($poster, $group);
-        $message = $this->createTestMessage($poster, $group);
+        $userId = DB::table('users_emails')->where('email', $email)->value('userid');
 
-        $replierEmail = $replier->emails->first()->email;
-        // Simulate email forwarding: envelope-from is a different address
-        $forwardedFrom = 'forwarded-' . uniqid() . '@otherdomain.com';
-
-        $email = $this->createMinimalEmail([
-            'From' => $replierEmail,
-            'To' => "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org",
-            'Subject' => 'Re: ' . $message->subject,
-        ], 'Is this still available?');
-
-        $parsed = $this->parser->parse(
-            $email,
-            $forwardedFrom,
-            "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org"
-        );
-
-        $this->service->route($parsed);
-
-        // The forwarding email should be added to the user's profile
-        $addedEmail = DB::table('users_emails')
-            ->where('userid', $replier->id)
-            ->where('email', $forwardedFrom)
-            ->first();
-
-        $this->assertNotNull($addedEmail, 'Forwarding email should be added to user profile');
+        return $userId === null ? null : (int) $userId;
     }
 
-    public function test_addEmailToUser_skips_system_addresses(): void
+    /** Route a chat notification reply for $user sent from $sender. */
+    private function routeNotifyReply(ChatRoom $chat, User $user, string $sender): RoutingResult
+    {
+        $to = "notify-{$chat->id}-{$user->id}@users.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $sender,
+            'To' => $to,
+            'Subject' => 'Re: About the item',
+        ], 'Yes, it is still available!');
+
+        return $this->service->route($this->parser->parse($email, $sender, $to));
+    }
+
+    public function test_chat_reply_from_an_unknown_address_is_delivered_but_the_address_is_not_added(): void
+    {
+        $user1 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('user1')]);
+        $user2 = $this->createTestUser(['email_preferred' => $this->uniqueEmail('user2')]);
+        $chat = $this->createTestChatRoom($user1, $user2);
+        $sender = $this->uniqueEmail('other');
+
+        $this->assertEquals(RoutingResult::TO_USER, $this->routeNotifyReply($chat, $user1, $sender));
+
+        $this->assertTrue(
+            DB::table('chat_messages')->where('chatid', $chat->id)->where('userid', $user1->id)->exists(),
+            'the reply must still reach the chat'
+        );
+        $this->assertNull($this->addressHolder($sender));
+    }
+
+    public function test_replyto_from_another_envelope_address_is_delivered_but_the_address_is_not_added(): void
     {
         $poster = $this->createTestUser(['email_preferred' => $this->uniqueEmail('poster')]);
         $replier = $this->createTestUser(['email_preferred' => $this->uniqueEmail('replier')]);
         $group = $this->createTestGroup();
         $this->createMembership($poster, $group);
         $message = $this->createTestMessage($poster, $group);
+        $sender = $this->uniqueEmail('other');
 
-        $replierEmail = $replier->emails->first()->email;
-
+        $to = "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org";
         $email = $this->createMinimalEmail([
-            'From' => $replierEmail,
-            'To' => "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org",
+            'From' => $replier->emails->first()->email,
+            'To' => $to,
             'Subject' => 'Re: ' . $message->subject,
         ], 'Is this still available?');
 
-        // Use a system address as envelope-from (should NOT be added)
-        $parsed = $this->parser->parse(
-            $email,
-            'notify-123-456@users.ilovefreegle.org',
-            "replyto-{$message->id}-{$replier->id}@users.ilovefreegle.org"
+        $this->service->route($this->parser->parse($email, $sender, $to));
+
+        $this->assertTrue(
+            DB::table('chat_messages')->where('userid', $replier->id)->where('refmsgid', $message->id)->exists(),
+            'the reply must still reach the poster'
         );
+        $this->assertNull($this->addressHolder($sender));
+    }
 
-        $this->service->route($parsed);
+    public function test_direct_mail_from_another_envelope_address_is_delivered_but_the_address_is_not_added(): void
+    {
+        $writer = $this->createTestUser(['email_preferred' => $this->uniqueEmail('writer')]);
+        $recipient = $this->createTestUser(['email_preferred' => $this->uniqueEmail('recipient')]);
+        $sender = $this->uniqueEmail('other');
 
-        // System address should NOT be added
-        $added = DB::table('users_emails')
-            ->where('userid', $replier->id)
-            ->where('email', 'notify-123-456@users.ilovefreegle.org')
-            ->exists();
+        $to = "someone-{$recipient->id}@users.ilovefreegle.org";
+        $email = $this->createMinimalEmail([
+            'From' => $writer->emails->first()->email,
+            'To' => $to,
+            'Subject' => 'Hello',
+        ], 'Can I collect tomorrow?');
 
-        $this->assertFalse($added, 'System addresses should not be added to user profile');
+        $this->service->route($this->parser->parse($email, $sender, $to));
+
+        $this->assertTrue(
+            DB::table('chat_messages')->where('userid', $writer->id)->exists(),
+            'the mail must still become a chat message'
+        );
+        $this->assertNull($this->addressHolder($sender));
+    }
+
+    /**
+     * canon drops the dots from the domain, so two different domains can share one. A match on it
+     * finds the account but does not show that the address belongs to the member.
+     */
+    public function test_subscribe_does_not_add_an_address_that_only_shares_a_canon(): void
+    {
+        $group = $this->createTestGroup();
+        $name = 'canon' . str_replace('.', '', uniqid('', true));
+        $member = $this->createTestUser(['email_preferred' => "{$name}@mywidgets.example.com"]);
+        DB::table('users_emails')->where('userid', $member->id)
+            ->update(['canon' => User::canonMail("{$name}@mywidgets.example.com")]);
+
+        $sender = "{$name}@my.widgets.example.com";
+        $to = $group->nameshort . '-subscribe@groups.ilovefreegle.org';
+        $email = $this->createMinimalEmail(['From' => $sender, 'To' => $to, 'Subject' => 'Subscribe']);
+
+        $this->service->route($this->parser->parse($email, $sender, $to));
+
+        $this->assertNotSame($member->id, $this->addressHolder($sender));
+    }
+
+    public function test_chat_reply_from_another_alias_of_the_same_trashnothing_member_adds_it(): void
+    {
+        $name = 'tnchat' . str_replace('.', '', uniqid('', true));
+        $member = $this->createTestUser(['email_preferred' => $this->uniqueEmail('tnmember')]);
+        $this->attachTnAddress($member, "{$name}-g101@user.trashnothing.com");
+        $other = $this->createTestUser(['email_preferred' => $this->uniqueEmail('other')]);
+        $chat = $this->createTestChatRoom($member, $other);
+        $alias = "{$name}-g202@user.trashnothing.com";
+
+        $this->assertEquals(RoutingResult::TO_USER, $this->routeNotifyReply($chat, $member, $alias));
+
+        $row = DB::table('users_emails')->where('email', $alias)->first();
+        $this->assertNotNull($row);
+        $this->assertSame($member->id, (int) $row->userid);
+        $this->assertSame(0, (int) $row->preferred);
+        $this->assertSame("{$name}@usertrashnothingcom", $row->canon);
+        $this->assertSame(strrev($row->canon), $row->backwards);
+    }
+
+    public function test_chat_reply_from_a_different_trashnothing_member_does_not_add_the_alias(): void
+    {
+        $name = 'tnchat' . str_replace('.', '', uniqid('', true));
+        $member = $this->createTestUser(['email_preferred' => $this->uniqueEmail('tnmember')]);
+        $this->attachTnAddress($member, "{$name}-g101@user.trashnothing.com");
+        $freegler = $this->createTestUser(['email_preferred' => $this->uniqueEmail('freegler')]);
+        $chat = $this->createTestChatRoom($member, $freegler);
+        $alias = "{$name}x-g101@user.trashnothing.com";
+
+        foreach ([$member, $freegler] as $user) {
+            $this->assertEquals(RoutingResult::TO_USER, $this->routeNotifyReply($chat, $user, $alias));
+            $this->assertNull($this->addressHolder($alias));
+        }
     }
 
     // ========================================
@@ -5511,6 +5605,35 @@ class IncomingMailServiceTest extends TestCase
         $this->assertStringContainsString('Subject: OFFER: Test item (AB1)', $lastMessage->message);
         $this->assertStringContainsString('Hi, is this still available?', $lastMessage->message);
         $this->assertStringContainsString('Possible collection times: tomorrow afternoon', $lastMessage->message);
+    }
+
+    public function test_tn_reporting_member_takes_out_tracked_links(): void
+    {
+        $user = $this->createTestUser(['email_preferred' => $this->uniqueEmail('tnreportlink')]);
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group);
+        $userEmail = $user->emails->first()->email;
+
+        $apiHost = parse_url(config('freegle.api.base_url'), PHP_URL_HOST);
+        $userHost = parse_url(config('freegle.sites.user'), PHP_URL_HOST);
+        $body = "Reporting member \"baduser\" baduser-12345@users.ilovefreegle.org (#12345)\r\n"
+            . "\r\n"
+            . "---------- Conversation Transcript (ordered newest to oldest) ----------\r\n"
+            . "Hi, see https://{$apiHost}/e/d/abc123?u=1 and https://{$userHost}/one-click-unsubscribe/99/key123 thanks\r\n";
+
+        $email = $this->createMinimalEmail([
+            'From' => $userEmail,
+            'To' => $group->nameshort . '-volunteers@groups.ilovefreegle.org',
+            'Subject' => 'Reporting member "baduser" baduser-12345@users.ilovefreegle.org (#12345)',
+        ], $body);
+
+        $parsed = $this->parser->parse($email, $userEmail, $group->nameshort . '-volunteers@groups.ilovefreegle.org');
+        $this->service->route($parsed);
+
+        $lastMessage = DB::table('chat_messages')->orderBy('id', 'desc')->first();
+        $this->assertStringContainsString('Conversation Transcript', $lastMessage->message);
+        $this->assertStringNotContainsString('/e/d/', $lastMessage->message);
+        $this->assertStringNotContainsString('one-click-unsubscribe', $lastMessage->message);
     }
 
     public function test_non_reporting_volunteer_message_still_strips_quoted(): void

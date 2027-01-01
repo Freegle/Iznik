@@ -689,8 +689,10 @@ services:
       - SENTRY_AUTH_TOKEN=${SENTRY_AUTH_TOKEN:-}
       - SENTRY_ORG_SLUG=${SENTRY_ORG_SLUG:-freegle}
       # Discourse - where mods/members report bugs; fixes cite topic numbers absent from support emails.
+      # SUPPORT_DISCOURSE_KEY is a forum key that can only read, made for one account. DISCOURSE_API_KEY, a
+      # person's own key, is used in its place in development.
+      - SUPPORT_DISCOURSE_KEY=${SUPPORT_DISCOURSE_KEY:-}
       - DISCOURSE_API_KEY=${DISCOURSE_API_KEY:-}
-      - DISCOURSE_API_USER=${DISCOURSE_API_USER:-Edward_Hibbert}
       # Audit trail (who investigated whom, with what) - durable on the audit volume.
       - AUDIT_LOG_PATH=/app/audit/audit.jsonl
       # "Refer to geeks" email. The SMTP default is the local mailpit, so a
@@ -945,6 +947,15 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
+      # Freegle's PayPal address. Set, a PayPal notification about a payment to any other account is ignored.
+      - PAYPAL_RECEIVER_EMAIL=${PAYPAL_RECEIVER_EMAIL:-}
+      # Addresses or ranges haproxy connects from, comma-separated. Set, X-Real-IP is believed only
+      # from those. Blank, it is believed from anyone.
+      - TRUSTED_PROXY_ADDRESSES=${TRUSTED_PROXY_ADDRESSES:-}
+      # How new passwords are stored: argon2id, or blank for the old SHA-1 (both are always accepted)
+      - PASSWORD_HASH_FORMAT=${PASSWORD_HASH_FORMAT:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -960,6 +971,8 @@ services:
       - USER_SITE=www.ilovefreegle.org
       - IMAGE_DOMAIN=images.ilovefreegle.org
       - GROUP_DOMAIN=groups.ilovefreegle.org
+      # Avatars in emails (user.MailAvatarURL), drawn by this API
+      - FREEGLE_AVATAR_SERVER_URL=http://apiv2.localhost:${PORT_TRAEFIK_HTTP:-80}/avatar
       - AMP_SECRET=${AMP_SECRET:-test-amp-secret-for-docker}
       - TNKEY=${TNKEY:-}
       - MAPBOX_KEY=${MAPBOX_KEY:-}
@@ -1166,6 +1179,12 @@ services:
       - USERDUMP_API_KEY=${USERDUMP_API_KEY:-}
       # Dedicated key for the support first pass, accepted in the X-Dump-Key header only (blank = disabled)
       - USERDUMP_INTERNAL_KEY=${USERDUMP_INTERNAL_KEY:-}
+      # Key the batch sends for saved-search matches, in the X-Search-Matches-Key header (blank = nobody may ask)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
+      # Freegle's PayPal address. Set, a PayPal notification about a payment to any other account is ignored.
+      - PAYPAL_RECEIVER_EMAIL=${PAYPAL_RECEIVER_EMAIL:-}
+      # How new passwords are stored: argon2id, or blank for the old SHA-1 (both are always accepted)
+      - PASSWORD_HASH_FORMAT=${PASSWORD_HASH_FORMAT:-}
       # Discourse (iznik-server-go/forumreply). The key is shared with the discourse-frontline
       # service, which deposits suggestions with it. DISCOURSE_APIKEY (an admin key) lets the API say
       # whether a forum writer is on the support team. The helper account is the forum user Send posts
@@ -1868,6 +1887,8 @@ services:
       - GOOGLE_GEMINI_API_KEY=${GOOGLE_GEMINI_API_KEY:-}
       - EEE_MODEL=${EEE_MODEL:-gemini}
       - EEE_GEMINI_MODEL=${EEE_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      # Key for the Go API's saved-search matches (same as apiv2's SEARCH_MATCHES_KEY)
+      - SEARCH_MATCHES_KEY=${SEARCH_MATCHES_KEY:-}
       - APP_DEBUG=true
       - RUN_MIGRATIONS=true
       - APP_URL=http://localhost
@@ -1896,6 +1917,10 @@ services:
       - FREEGLE_USER_SITE=http://freegle-dev-local.localhost:${PORT_FREEGLE_DEV_LOCAL:-3002}
       - FREEGLE_MOD_SITE=http://modtools-dev-local.localhost:${PORT_MODTOOLS_DEV_LOCAL:-3003}
       - FREEGLE_API_BASE_URL=http://localhost:${PORT_APIV2:-8193}
+      # The API that this stack's batch calls. Without this the config default, which is the live
+      # API, applies, so a job that changes something through it (merges:complete-agreed) would do
+      # that to production from a dev stack. batch-prod sets the production value explicitly.
+      - FREEGLE_API_V2_URL=http://apiv2:8192/api
       - FREEGLE_DELIVERY_URL=http://delivery.localhost:${PORT_TRAEFIK_HTTP:-80}
       # Dev batch uploads photos to the LOCAL tusd, like apiv2 does. Without
       # this the config default (uploads.ilovefreegle.org) applies, so any dev

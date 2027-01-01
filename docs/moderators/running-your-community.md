@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/settings/**
@@ -56,7 +56,9 @@ members settle in.
 The **Standard Messages** tab under Settings is where you build the canned messages used
 across the queues. A set of messages is a "config" that can be shared across several
 communities and locked by whoever created it, and you can see who else is using a given
-set.
+set. You can choose a set you can already see: your own, one a co-moderator uses, or a
+Freegle default. A default set is changed only by whoever created it, or by Support; copy it
+to make your own version.
 
 Freegle provides plenty of starting-point messages for common situations, and a library
 of whole-community **broadcast** templates (for example bank holidays, keeping it local,
@@ -90,7 +92,13 @@ already read and copy those.
   Approve, Edit or Delete. Approved events appear to members and feed the weekly event
   roundup email.
 - **Volunteering** (`/volunteering`) - the same review pattern for volunteering
-  opportunities, including opportunities fed in from partners.
+  opportunities, including opportunities fed in from partners. Opportunities in no community
+  are national, and volunteers with the national volunteering permission review those.
+  Once an event or opportunity is approved, its owner's edits go live straight away. An
+  approved local opportunity can only be made national by Support, Admin, or a moderator of
+  its community who has the national volunteering permission; its owner and other moderators
+  are told that only the volunteers who look after national opportunities can do it. Moving it
+  to another community still works.
   Use **Hold** on an opportunity while you query the member, so another moderator does not
   approve it in the meantime. Others then see "Held by <your name>" and cannot act on it
   until you **Release** it. Held opportunities show in the menu count in blue instead of
@@ -171,7 +179,10 @@ can narrow it to one community. The Pending tab lists only what is waiting for r
 - **Logs** (`/logs`) is a searchable audit trail of moderation, tabbed by Messages and
   Members and filterable by community and free text. It is where you check "who did what".
 - **Map** (`/map`) shows a community's boundary and overlaps, all your communities
-  together, or "caretaker" communities that currently have no active moderators.
+  together, or "caretaker" communities that currently have no active moderators. You can
+  draw and change areas anywhere, up to about the size of a large town and its
+  surroundings (0.15 square degrees); Support can add a bigger one. Postcodes and other
+  kinds of place are changed by Support.
 
 ## Rippling explorer
 

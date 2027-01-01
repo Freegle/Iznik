@@ -176,10 +176,11 @@ executors:
 
   macos-executor:
     macos:
-      # 26.2.0 is deprecated from 2026-10-30, and on brownout days CircleCI rejects every job
-      # that asks for it ("image-brownout"), which fails the iOS builds outright. 26.6 is the
-      # newest Xcode 26 image and is not deprecated.
-      xcode: "26.6"
+      # From April 2027 the App Store takes only apps built with the iOS 27 SDK. Use a released
+      # Xcode here: App Review refuses a build made with a pre-release one, although TestFlight
+      # takes it. CircleCI's page on its macOS images gives each build number, and
+      # https://developer.apple.com/news/releases/ says which builds are released.
+      xcode: "27.3.0"
     resource_class: m4pro.medium
 
 commands:
@@ -1842,6 +1843,8 @@ commands:
 
             # The tested modules require nothing outside Node's stdlib, so there is
             # no npm install here - verified by running with node_modules removed.
+            # secret-columns.test.js reads iznik-batch/database/migrations, so the
+            # container gets the whole checkout.
             # Prefer the runner's own Node; cloud runner VMs may not have one, so fall
             # back to a container rather than installing a toolchain.
             if command -v node >/dev/null 2>&1 && \
@@ -1851,7 +1854,7 @@ commands:
               node --test
             else
               echo "No suitable host Node (need >= 20) - running in node:22-alpine"
-              docker run --rm -v "$SDK_DIR":/app -w /app node:22-alpine node --test
+              docker run --rm -v "$(dirname "$SDK_DIR")":/repo -w /repo/claude-agent-sdk node:22-alpine node --test
             fi
             echo "claude-agent-sdk unit tests passed"
 

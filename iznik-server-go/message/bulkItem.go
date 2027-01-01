@@ -2,17 +2,20 @@ package message
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/freegle/iznik-server-go/aiimage"
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -196,6 +199,37 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot register interest in your own post")
 	}
 
+	// The giver changes only the items of someone who has already replied, by registering
+	// interest or in chat. What that member wrote, and where they can collect from, stay theirs.
+	forOther := target != myid
+	if forOther {
+		var replied int64
+		db.Table("messages_bulk_items_interest").Where("msgid = ? AND userid = ?", req.ID, target).Count(&replied)
+		if replied == 0 {
+			db.Table("chat_messages").
+				Joins("JOIN chat_rooms ON chat_rooms.id = chat_messages.chatid").
+				Where("chat_messages.refmsgid = ? AND chat_messages.userid = ? AND chat_rooms.chattype = ? AND ? IN (chat_rooms.user1, chat_rooms.user2)",
+					req.ID, target, utils.CHAT_TYPE_USER2USER, fromuser).
+				Count(&replied)
+		}
+		if replied == 0 {
+			return fiber.NewError(fiber.StatusForbidden, "That freegler has not replied to this post")
+		}
+		req.Comment = nil
+		for i := range req.BulkInterest {
+			req.BulkInterest[i].Cancollect = nil
+		}
+	}
+
+	// What the person had asked for before the giver's change, for the note to them. When the person
+	// changes their own request, their own message says what they want, so a note still waiting is dropped.
+	var before map[string]uint
+	if forOther {
+		before = activeInterest(db, req.ID, target)
+	} else {
+		dropGiverChangeNotes(db, req.ID, target)
+	}
+
 	// Validate each item belongs to this message, then split into active picks
 	// and withdrawals. Withdrawals don't need a chat room.
 	type selected struct {
@@ -248,13 +282,16 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		for _, p := range picked {
 			// Preserve an offerer-set state (Reserved/Collected/Rejected) — a
 			// replier re-expressing interest must not reset their allocation.
+			updates := clause.Set{
+				{Column: clause.Column{Name: "quantity"}, Value: clause.Column{Table: "excluded", Name: "quantity"}},
+				{Column: clause.Column{Name: "chatid"}, Value: clause.Column{Table: "excluded", Name: "chatid"}},
+				{Column: clause.Column{Name: "state"}, Value: gorm.Expr("IF(state IN ('Reserved','Collected','Rejected'), state, 'Interested')")},
+			}
+			if !forOther {
+				updates = append(updates, clause.Assignment{Column: clause.Column{Name: "cancollect"}, Value: clause.Column{Table: "excluded", Name: "cancollect"}})
+			}
 			db.Table("messages_bulk_items_interest").Clauses(clause.OnConflict{
-				DoUpdates: clause.Set{
-					{Column: clause.Column{Name: "quantity"}, Value: clause.Column{Table: "excluded", Name: "quantity"}},
-					{Column: clause.Column{Name: "cancollect"}, Value: clause.Column{Table: "excluded", Name: "cancollect"}},
-					{Column: clause.Column{Name: "chatid"}, Value: clause.Column{Table: "excluded", Name: "chatid"}},
-					{Column: clause.Column{Name: "state"}, Value: gorm.Expr("IF(state IN ('Reserved','Collected','Rejected'), state, 'Interested')")},
-				},
+				DoUpdates: updates,
 			}).Create(map[string]interface{}{
 				"bulkitemid": p.bulkitemid,
 				"msgid":      req.ID,
@@ -285,6 +322,12 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 			return refByItem[picked[i].bulkitemid] < refByItem[picked[j].bulkitemid]
 		})
 
+		// The chat is the replier's own words, so the giver's change writes nothing in it.
+		if forOther {
+			queueGiverChangeNote(db, req.ID, fromuser, target, before)
+			return c.JSON(fiber.Map{"ret": 0, "status": "Success", "chatid": chatid})
+		}
+
 		// One consolidated Interested chat reply: insert the first time, update
 		// it on re-express (so the thread isn't spammed with duplicates).
 		// Structured one-item-per-line with the reference number, quantity and
@@ -312,7 +355,14 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 			Order("id DESC").Limit(1).Scan(&existingID)
 		if existingID > 0 {
 			db.Table("chat_messages").Where("id = ?", existingID).
-				Updates(map[string]interface{}{"message": body, "date": time.Now()})
+				Updates(map[string]interface{}{
+					"message": body, "date": time.Now(),
+					// New text is checked again before anyone is shown it, as a new message is. The giver
+					// was told when it first arrived, so the batch does not push it or reopen the chat again.
+					// A message held for review or rejected by a moderator stays so.
+					"processingrequired": 1, "processingsuccessful": 0,
+					"processingfailreason": "TextChanged",
+				})
 		} else {
 			// Identical to 54b1921a63a5
 			// (sendAccessInstructions, below); converted together per gate (h).
@@ -325,7 +375,57 @@ func handleBulkInterest(c *fiber.Ctx, myid uint64, req PostMessageRequest) error
 		db.Table("chat_rooms").Where("id = ?", chatid).Update("latestmessage", gorm.Expr("NOW()"))
 	}
 
+	if forOther {
+		queueGiverChangeNote(db, req.ID, fromuser, target, before)
+	}
+
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "chatid": chatid})
+}
+
+// giverChangeNoteDelay is how long the note about a giver's change waits before it goes, so that
+// several changes in a row (tapping + and - a few times) make one line.
+const giverChangeNoteDelay = 60
+
+// activeInterest is what someone has asked for on a post: item id to quantity.
+func activeInterest(db *gorm.DB, msgid uint64, userid uint64) map[string]uint {
+	var rows []struct {
+		Bulkitemid uint64
+		Quantity   uint
+	}
+	db.Table("messages_bulk_items_interest").Select("bulkitemid, quantity").
+		Where("msgid = ? AND userid = ? AND state NOT IN (?, ?) AND quantity > 0", msgid, userid, "Withdrawn", "Rejected").
+		Scan(&rows)
+	ret := make(map[string]uint, len(rows))
+	for _, r := range rows {
+		ret[strconv.FormatUint(r.Bulkitemid, 10)] = r.Quantity
+	}
+	return ret
+}
+
+// queueGiverChangeNote queues the line that tells the person what the giver changed. The batch sends
+// it from the giver once a minute has passed with no further change, comparing what the person asked
+// for before the first change with what they have then, and sends nothing if that is the same.
+// Deploy the batch before this API: a batch that does not know bulk_interest_changed fails the task
+// three times and gives up, so a note queued before it is updated is never sent.
+func queueGiverChangeNote(db *gorm.DB, msgid uint64, giver uint64, userid uint64, before map[string]uint) {
+	data, err := json.Marshal(map[string]interface{}{"msgid": msgid, "giverid": giver, "userid": userid, "before": before})
+	if err != nil {
+		return
+	}
+	db.Table("background_tasks").Create(map[string]interface{}{
+		"task_type":  queue.TaskBulkInterestChanged,
+		"data":       string(data),
+		"created_at": gorm.Expr("DATE_ADD(NOW(), INTERVAL ? SECOND)", giverChangeNoteDelay),
+	})
+}
+
+// dropGiverChangeNotes marks any note about a giver's change to this person's request as done
+// without sending it.
+func dropGiverChangeNotes(db *gorm.DB, msgid uint64, userid uint64) {
+	db.Table("background_tasks").
+		Where("task_type = ? AND processed_at IS NULL AND failed_at IS NULL AND JSON_EXTRACT(data, '$.msgid') = ? AND JSON_EXTRACT(data, '$.userid') = ?",
+			queue.TaskBulkInterestChanged, msgid, userid).
+		Update("processed_at", gorm.Expr("NOW()"))
 }
 
 // handleBulkInterestState lets the offerer (or a moderator) move a single

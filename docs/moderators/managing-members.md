@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/members/**
@@ -43,11 +43,24 @@ From here you can:
   again keeps their place from when they first joined.
 - **Add** a member by email (this sends the standard welcome). A TrashNothing member cannot be
   added this way: you are told so, and nothing happens. They join communities through TrashNothing.
-- **Ban** a member by id, with a reason.
+- **Ban** a member by id, with a reason. You can ban somebody who has not joined yet.
 - **Merge** two accounts that are the same person (you cannot undo it yourself; you choose which email
   survives). A TrashNothing account can't be merged, with another TrashNothing account or with a
   Freegle one, so the Related Members list never suggests it. Add a note to each account instead.
-- Change a member's **role** (Member, Moderator, Owner).
+  Members can also join their own two accounts. They sign in to the one they want to keep, add the
+  other one's email address in **Settings**, and click the link we send to that address. If the page says
+  that a different account asked for the link, they are signed in to the wrong account. If it says that
+  the link is out of date, they add the address again: a link works for 7 days.
+- Change a member's **role** (Member, Moderator, Owner). Only an owner, or Support, can change,
+  remove or ban an owner; a moderator does not see those buttons on an owner. A moderator can still
+  change, remove or ban another moderator.
+- Only an owner of a community, Support or Admin can merge an account that is an owner of that
+  community, or offer to. If either account is an owner and you are not an owner of their community,
+  the merge is refused with a sentence saying who can do it, and Related Members shows that sentence
+  instead of **Ask member what they want**. An offer that a moderator made before this rule, about an
+  owner's account, is closed when somebody answers it, and does not go ahead by itself.
+- You can't merge your own accounts here, or offer to. Add your other account's email address in
+  **Settings** on the website and confirm it, and the two are joined.
 
 ### How far a search reaches
 
@@ -66,6 +79,12 @@ that more common: a post can reach your community from a freegler who is not on 
 Someone with **Support** access can look up any freegler on the system, on any community,
 so ask them when you need to see an account that is outside your own communities. See
 [Support Tools](https://wiki.ilovefreegle.org/Support_Tools) on the wiki.
+
+When Support signs in as a freegler, the link works like the links in our emails. If you are
+already signed in as somebody else on that device, you are asked first whether to stay as
+yourself or switch to that freegler's account. If that freegler posted without signing in and has
+not yet used a sign-in link from one of our emails, Support signing in this way also signs them out
+on the device they posted from, and they need to sign in again there.
 
 If a freegler who has donated asks us to stop asking them for money, Support can turn off
 **Donation requests** on their account in Support Tools. That stops every donation ask, on the
@@ -140,6 +159,25 @@ the member a friendly "let us know" email so **they** decide whether and how to 
 own accounts. Merging helps, because replies sent to an account somebody has stopped using
 are never read.
 
+"Ask member what they want" does not combine anything straight away. Each account gets its
+own email and link. When one of them says yes, we email the other account to check, and it
+has a week to say no. If it says yes too, the accounts are combined at once; if either says
+no, they stay separate for good; if nobody answers, they are combined after the week. So the
+pair can stay as two accounts for up to a week after a yes, and for ever if nobody answers
+the first email. If you need them combined now, use **Merge** yourself.
+
+Sometimes one account says yes and we can't email the other, because its address bounces or it
+has none. Nobody can say no then, so nothing is combined by itself. We email whoever asked, and
+the pair comes back to this list with a note and two buttons. Look at both accounts, then:
+
+- **Combine them** if you are sure they are the same person. You won't see this button if one of the
+  accounts is yours, or is an owner of a community you do not own: the card says who can do it. The card says which account is kept,
+  which is the one that the member chose. It can't easily be undone.
+- **Keep them separate** if you are not sure. That is final, and the member's page says so.
+
+These pairs are at the top of the list. Any moderator who could merge the two accounts can decide,
+not only the one who asked, and so can Support.
+
 You only see a pair you could merge yourself: both accounts must be on a community you
 moderate, though not necessarily the same one. A pair where one account is only on
 communities you do not run is left out, because the merge would be refused. Support can
@@ -187,9 +225,12 @@ dealing with up to fifty of them in one go:
 
 **Chats > Review** (`/chats/review`) shows member-to-member chat messages automatically
 flagged for **worry words** (money, phone numbers, email addresses, bad language) or by a
-community's "quicker chat review" setting. You can approve a message, or add a moderator
+community's "quicker chat review" setting. Worry words and block keywords are looked for in
+what the member writes, in a photo's caption, and in the notes they add when they send an address.
+You can approve a message, or add a moderator
 note that both people in the chat can see. "Delete All" clears the queue. A long queue loads
-more as you scroll down.
+more as you scroll down. The note a member leaves for other people when they mark a post TAKEN is
+checked in the same way.
 
 You can act on messages in chats with your community's moderators, and in chats where the
 person receiving the message is a member of a community you moderate. If the person receiving
@@ -243,12 +284,22 @@ so use plain approve if you want them to stay under review.
 (This is different from moderating the **ChitChat** discussion feed, which is done on the
 main Freegle site by the ChitChat Moderation team, not in ModTools.)
 
+### Reported ChitChat posts
+
+When a member reports a ChitChat post, it leaves the feed for everybody straight away, and the
+ChitChat Moderation team gets an email with a link to it. Pinned posts and Freegle announcements
+are not hidden by a report, but the email still comes. The person who wrote the post is not told.
+
+The team still sees a reported post, in the feed and through the link, marked "Someone reported
+this". If it is fine, press **Put back** and it shows again for everybody. A later report by
+somebody else hides it again; the same person reporting it a second time does not.
+
 ## During a lockdown
 
 While Freegle is in a [lockdown](../ops/runbooks/lockdown.md), most of the member tools
-on this page are switched off on purpose. You keep the plain **Approve** button; Ban,
-Remove, Merge, and the **Mail** and **Leave** standard-message buttons are refused, and
-you cannot start a new chat with a member. A lockdown is a response to a spam or
+on this page are switched off on purpose. You keep the plain **Approve** button and
+**Merge**; Ban, Remove, and the **Mail** and **Leave** standard-message buttons are refused,
+and you cannot start a new chat with a member. A lockdown is a response to a spam or
 phishing wave, and the tools that write to a member or open a chat with one are
 exactly the ones worth taking away while an incident is live.
 

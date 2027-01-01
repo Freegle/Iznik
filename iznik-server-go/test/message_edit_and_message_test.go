@@ -185,7 +185,7 @@ func TestPartnerCannotUseEditAndMessage(t *testing.T) {
 	b, _ := json.Marshal(map[string]interface{}{
 		"id": msg, "textbody": "Changed.", "replysubject": "Hi", "replybody": "From the partner.",
 	})
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=%d&email=%s@tn.com", key, tnuserid, prefix+"_owner")
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=%d&email=%s@user.trashnothing.com", key, tnuserid, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(b))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)

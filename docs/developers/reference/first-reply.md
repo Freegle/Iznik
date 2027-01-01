@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-30
 covers:
   - iznik-batch/app/Services/FirstReply/**
   - iznik-batch/app/Console/Commands/FirstReply/**
@@ -207,6 +207,14 @@ Both signals were previously SQL LIKE on keywords, which has no score at all: a 
 |---|---|---|
 | `wanted` | `/message/{id}/matches` | this post's subject vector against opposite-type posts |
 | `search` | `/message/{id}/searchmatches` | this post's subject vector against saved search terms |
+
+`/message/{id}/searchmatches` answers with other members' ids and the words they searched for, so
+only the batch may call it: it needs `SEARCH_MATCHES_KEY` in the `X-Search-Matches-Key` header, and
+refuses everyone when the key is not set on the Go API. `FreegleApiClient` sends the key from
+`freegle.api.search_matches_key`; with none, it logs that once and the `search` signal finds nothing
+(see [deployment-switches.md](deployment-switches.md)). The endpoint reads saved searches a chunk at a
+time in `searchid` order, keeps only the best `limit`, puts a time limit on the scan, and runs at
+most two scans at once.
 
 **Saved search terms are embedded as DOCUMENTS, not as queries, and that is what makes one
 threshold legitimate for both.** A term ("pine bookcase") is the same kind of text as a post

@@ -21,6 +21,7 @@ import (
 	"github.com/freegle/iznik-server-go/session"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
+	"github.com/gofiber/fiber/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,6 +31,33 @@ func postSession(body string) *http.Response {
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
 	return resp
+}
+
+// assertQueuedWithoutLoginLink checks the task queued for the user names them and an address, and holds
+// no login link or key.
+func assertQueuedWithoutLoginLink(t *testing.T, taskType string, userID uint64) {
+	var data string
+	database.DBConn.Raw("SELECT data FROM background_tasks WHERE task_type = ? AND JSON_EXTRACT(data, '$.user_id') = ? ORDER BY id DESC LIMIT 1",
+		taskType, userID).Scan(&data)
+	var fields map[string]interface{}
+	assert.NoError(t, json.Unmarshal([]byte(data), &fields))
+	assert.ElementsMatch(t, []string{"user_id", "email"}, keysOf(fields))
+	assert.NotContains(t, data, "k=")
+}
+
+// giveLinkKey stores a login link key for the user, as the batch does when it sends a login link.
+func giveLinkKey(userID uint64) string {
+	key := utils.RandomHex(16)
+	database.DBConn.Exec("INSERT INTO users_logins (userid, type, uid, credentials) VALUES (?, 'Link', ?, ?)", userID, userID, key)
+	return key
+}
+
+func keysOf(m map[string]interface{}) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }
 
 func TestLostPasswordSuccess(t *testing.T) {
@@ -52,10 +80,8 @@ func TestLostPasswordSuccess(t *testing.T) {
 	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_forgot_password' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
 	assert.Equal(t, int64(1), taskCount)
 
-	// Verify a login key was created.
-	var keyCount int64
-	db.Raw("SELECT COUNT(*) FROM users_logins WHERE userid = ? AND type = 'Link'", userID).Scan(&keyCount)
-	assert.Equal(t, int64(1), keyCount)
+	// The task holds no login link: the batch makes it when it sends the mail.
+	assertQueuedWithoutLoginLink(t, "email_forgot_password", userID)
 }
 
 func TestLostPasswordSendsToEmailUsedNotPreferred(t *testing.T) {
@@ -122,6 +148,7 @@ func TestUnsubscribeSuccess(t *testing.T) {
 	var taskCount int64
 	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_unsubscribe' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&taskCount)
 	assert.Equal(t, int64(1), taskCount)
+	assertQueuedWithoutLoginLink(t, "email_unsubscribe", userID)
 }
 
 func TestUnsubscribeUnknownEmail(t *testing.T) {
@@ -149,31 +176,6 @@ func TestSessionUnsupportedAction(t *testing.T) {
 	body := `{"action":"InvalidAction","email":"test@test.com"}`
 	resp := postSession(body)
 	assert.Equal(t, 400, resp.StatusCode)
-}
-
-func TestLostPasswordReusesExistingKey(t *testing.T) {
-	prefix := uniquePrefix("lostpw-reuse")
-	email := fmt.Sprintf("%s@test.com", prefix)
-	CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
-
-	// First request creates the key.
-	body := fmt.Sprintf(`{"action":"LostPassword","email":"%s"}`, email)
-	postSession(body)
-
-	// Get the key.
-	db := database.DBConn
-	var key1 string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = (SELECT id FROM users WHERE fullname = ? ORDER BY id DESC LIMIT 1) AND type = 'Link'",
-		fmt.Sprintf("Test User %s", prefix)).Scan(&key1)
-	assert.NotEmpty(t, key1)
-
-	// Second request reuses the same key.
-	postSession(body)
-
-	var key2 string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = (SELECT id FROM users WHERE fullname = ? ORDER BY id DESC LIMIT 1) AND type = 'Link'",
-		fmt.Sprintf("Test User %s", prefix)).Scan(&key2)
-	assert.Equal(t, key1, key2)
 }
 
 func TestLostPasswordDeletedUser(t *testing.T) {
@@ -847,21 +849,7 @@ func TestLoginLinkKey(t *testing.T) {
 	prefix := uniquePrefix("login_link")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 
-	// Use the LostPassword flow to create a Link login key.
-	email := fmt.Sprintf("%s@test.com", prefix)
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  email,
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	// Get the link key from DB.
-	db := database.DBConn
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey, "Link key should have been created")
+	linkKey := giveLinkKey(userID)
 
 	// Login using u + k.
 	body, _ := json.Marshal(map[string]interface{}{
@@ -1176,8 +1164,8 @@ func TestPatchSessionConfirmEmailKey(t *testing.T) {
 	// Insert an unvalidated email with a known validatekey.
 	testEmail := prefix + "_verify@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24] // validatekey column is varchar(32)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, NULL)",
+	validateKey := confirmKey(userID, 0)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), NULL)",
 		testEmail, canon, reverseString(canon), validateKey)
 
 	// Confirm the email via PATCH /session with key.
@@ -1225,8 +1213,8 @@ func TestPatchSessionConfirmEmailClearsBounce(t *testing.T) {
 	// The member is suspended for bouncing, and the address carries a bounce stamp.
 	testEmail := prefix + "_verify@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24]
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid, bounced) VALUES (?, ?, ?, ?, ?, NOW())",
+	validateKey := confirmKey(userID, 0)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid, bounced) VALUES (?, ?, ?, ?, NOW(), ?, NOW())",
 		testEmail, canon, reverseString(canon), validateKey, userID)
 	db.Exec("UPDATE users SET bouncing = 1 WHERE id = ?", userID)
 
@@ -1289,8 +1277,8 @@ func TestPatchSessionConfirmEmailMergesUser(t *testing.T) {
 	// Create an email owned by user2 with a validatekey.
 	testEmail := prefix + "_merge@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24] // validatekey column is varchar(32)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, ?)",
+	validateKey := confirmKey(userID1, userID2)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), ?)",
 		testEmail, canon, reverseString(canon), validateKey, userID2)
 
 	// User1 confirms ownership of user2's email.
@@ -1359,6 +1347,130 @@ func TestPatchSessionRefusesATrashNothingAddress(t *testing.T) {
 	}
 }
 
+// The database finds a stored address for one that differs from it only by an accent, and the batch
+// sends no confirmation to such an address. The member is told so at once, rather than to look for a
+// mail that never comes.
+func TestPatchSessionRefusesAnAddressThatOnlyResemblesAStoredOne(t *testing.T) {
+	prefix := uniquePrefix("add_accent_email")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	holder := CreateTestUser(t, prefix+"_holder", utils.SYSTEMROLE_USER)
+	db := database.DBConn
+
+	stored := prefix + "_holder@example.com"
+	waitingAddress(t, stored, confirmKey(holder, 0), holder)
+
+	save := func(email string) map[string]interface{} {
+		body, _ := json.Marshal(map[string]interface{}{"email": email})
+		req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(req)
+		require.Equal(t, 200, resp.StatusCode, email)
+		var result map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&result)
+		return result
+	}
+
+	similar := prefix + "_holder@exámple.com"
+	result := save(similar)
+	assert.Equal(t, float64(12), result["ret"])
+	assert.Contains(t, result["status"], "can't be added")
+
+	var queued int64
+	db.Raw("SELECT COUNT(*) FROM background_tasks WHERE task_type = 'email_verify' "+
+		"AND JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) = ? COLLATE utf8mb4_bin", similar).Scan(&queued)
+	assert.Zero(t, queued, "no verification mail is asked for")
+
+	// The same address in other capitals is the same mailbox, so the mail is sent.
+	result = save(strings.ToUpper(stored))
+	assert.Equal(t, float64(10), result["ret"])
+}
+
+// An address pasted with an invisible character in it is the address without it, for the check
+// against stored ones and for the confirmation that is sent.
+func TestPatchSessionCleansAPastedAddress(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("pasted")
+	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	stored := prefix + "-rené@example.com"
+	require.NoError(t, db.Exec("INSERT INTO users_emails (userid, email, canon, backwards, validated) VALUES (?, ?, ?, REVERSE(?), NOW())", otherID, stored, stored, stored).Error)
+
+	patch := func(email string) map[string]interface{} {
+		body, _ := json.Marshal(map[string]string{"email": email})
+		req := httptest.NewRequest("PATCH", "/api/session?jwt="+token, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		require.NoError(t, err)
+		var out map[string]interface{}
+		json.Unmarshal(rsp(resp), &out)
+		return out
+	}
+	queued := func() []string {
+		var emails []string
+		db.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) FROM background_tasks WHERE task_type = 'email_verify' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&emails)
+		return emails
+	}
+
+	out := patch("\u200b " + prefix + "-re\u200bne@example.com")
+	assert.Equal(t, float64(12), out["ret"], "still recognised as resembling the stored one")
+	assert.Empty(t, queued())
+
+	out = patch(" " + prefix + "-new\u200b@example.com\u200b ")
+	assert.Equal(t, float64(10), out["ret"])
+	assert.Equal(t, []string{prefix + "-new@example.com"}, queued())
+}
+
+// PATCH /user takes an address too, and answers as Settings does: one that can't be added is refused
+// with the reason before anything is saved, and any other is cleaned before its confirmation is sent.
+func TestPatchUserChecksAnAddressAsSettingsDoes(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("patchaddr")
+	userID := CreateTestUser(t, prefix+"_user", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	stored := prefix + "-rené@example.com"
+	require.NoError(t, db.Exec("INSERT INTO users_emails (userid, email, canon, backwards, validated) VALUES (?, ?, ?, REVERSE(?), NOW())", otherID, stored, stored, stored).Error)
+
+	patch := func(email string) (int, string) {
+		body, _ := json.Marshal(map[string]string{"email": email, "displayname": "Changed Name"})
+		req := httptest.NewRequest("PATCH", "/api/user?jwt="+token, strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		require.NoError(t, err)
+		return resp.StatusCode, string(rsp(resp))
+	}
+	queued := func() []string {
+		var emails []string
+		db.Raw("SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.email')) FROM background_tasks WHERE task_type = 'email_verify' AND JSON_EXTRACT(data, '$.user_id') = ?", userID).Scan(&emails)
+		return emails
+	}
+	name := func() string {
+		var fullname string
+		db.Table("users").Select("COALESCE(fullname, '')").Where("id = ?", userID).Scan(&fullname)
+		return fullname
+	}
+	before := name()
+
+	for email, reason := range map[string]string{
+		prefix + "-rene@example.com":              user.MsgEmailResemblesAnother,
+		prefix + "-g1@user.trashnothing.com":      user.MsgTNAddressRefused,
+		" " + prefix + "-re\u200bne@example.com ": user.MsgEmailResemblesAnother,
+	} {
+		status, said := patch(email)
+		assert.Equal(t, 400, status, email)
+		assert.Contains(t, said, reason[:40], email)
+	}
+	assert.Empty(t, queued())
+	assert.Equal(t, before, name(), "nothing else in a refused request is saved")
+
+	status, _ := patch(" " + prefix + "-new\u200b@example.com ")
+	assert.Equal(t, 200, status)
+	assert.Equal(t, []string{prefix + "-new@example.com"}, queued())
+	assert.Equal(t, "Changed Name", name())
+}
+
 // A key already mailed for a TrashNothing address (before adding one was refused) is the
 // backstop: confirming it merges nothing and moves nothing, because the address belongs to the
 // account holding the TN id, and the key is spent.
@@ -1372,9 +1484,9 @@ func TestPatchSessionConfirmEmailLeavesATrashNothingAddressWhereItIs(t *testing.
 	stampTN(tn, 991101)
 
 	tnEmail := prefix + "-g3@user.trashnothing.com"
-	validateKey := prefix[:24] // validatekey column is varchar(32)
+	validateKey := confirmKey(freegler, tn)
 	db.Exec("UPDATE users_emails SET preferred = 0 WHERE userid = ?", tn)
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid, preferred) VALUES (?, ?, ?, ?, ?, 1)",
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid, preferred) VALUES (?, ?, ?, ?, NOW(), ?, 1)",
 		tnEmail, user.CanonicalizePartnerEmail(tnEmail), reverseString(user.CanonicalizePartnerEmail(tnEmail)), validateKey, tn)
 	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", tnEmail) })
 
@@ -1478,8 +1590,8 @@ func TestPatchSessionConfirmEmailMergeConsolidatesChatRooms(t *testing.T) {
 	// The loser owns an email with a validatekey; the survivor confirms it.
 	testEmail := prefix + "_rooms@test.com"
 	canon := strings.ToLower(strings.ReplaceAll(testEmail, ".", ""))
-	validateKey := prefix[:24]
-	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, userid) VALUES (?, ?, ?, ?, ?)",
+	validateKey := confirmKey(survivor, loser)
+	db.Exec("INSERT INTO users_emails (email, canon, backwards, validatekey, validatetime, userid) VALUES (?, ?, ?, ?, NOW(), ?)",
 		testEmail, canon, reverseString(canon), validateKey, loser)
 	t.Cleanup(func() { db.Exec("DELETE FROM users_emails WHERE email = ?", testEmail) })
 
@@ -1993,32 +2105,83 @@ func TestForgetPartnerFlow(t *testing.T) {
 // POST /session - Related
 // ---------------------------------------------------------------------------
 
-func TestPostSessionRelated(t *testing.T) {
-	prefix := uniquePrefix("related")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+// signInProofFor signs in as a member and returns the proof their browser is given.
+func signInProofFor(t *testing.T, userID uint64) string {
 	_, token := CreateTestSession(t, userID)
+	resp, err := getApp().Test(httptest.NewRequest("GET", "/api/session?jwt="+token, nil), 10000)
+	require.NoError(t, err)
+	var result map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&result)
+	proof, _ := result["signinproof"].(string)
+	return proof
+}
 
-	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
-
-	body, _ := json.Marshal(map[string]interface{}{
-		"action":   "Related",
-		"userlist": []uint64{otherID},
-	})
-
+func postRelated(t *testing.T, token string, fields map[string]interface{}) {
+	fields["action"] = "Related"
+	body, _ := json.Marshal(fields)
 	req := httptest.NewRequest("POST", "/api/session?jwt="+token, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, 200, resp.StatusCode)
-
 	var result map[string]interface{}
 	json.NewDecoder(resp.Body).Decode(&result)
 	assert.Equal(t, float64(0), result["ret"])
+}
 
-	// Verify the related record was created.
-	db := database.DBConn
+func relatedPairs(user1, user2 uint64) int64 {
 	var count int64
-	db.Raw("SELECT COUNT(*) FROM users_related WHERE user1 = ? AND user2 = ?", userID, otherID).Scan(&count)
-	assert.Equal(t, int64(1), count)
+	database.DBConn.Raw("SELECT COUNT(*) FROM users_related WHERE user1 = ? AND user2 = ?", user1, user2).Scan(&count)
+	return count
+}
+
+// A browser that has been signed in to two accounts says so, with the proof each sign-in gave it.
+func TestPostSessionRelated(t *testing.T) {
+	prefix := uniquePrefix("related")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	proof := signInProofFor(t, otherID)
+	require.NotEmpty(t, proof)
+	assert.Equal(t, proof, signInProofFor(t, otherID), "the same on every sign-in, so the browser need keep only one")
+	assert.NotEqual(t, proof, signInProofFor(t, userID))
+
+	postRelated(t, token, map[string]interface{}{"related": []fiber.Map{
+		{"id": userID, "proof": signInProofFor(t, userID)},
+		{"id": otherID, "proof": proof},
+	}})
+	assert.Equal(t, int64(1), relatedPairs(userID, otherID))
+	assert.Equal(t, int64(0), relatedPairs(userID, userID))
+}
+
+// An id is not enough: anybody can read one.
+func TestPostSessionRelatedNeedsProofForEachAccount(t *testing.T) {
+	prefix := uniquePrefix("related_unproven")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	postRelated(t, token, map[string]interface{}{"userlist": []uint64{userID, otherID}})
+	for _, proof := range []string{"", "nonsense", signInProofFor(t, userID)} {
+		postRelated(t, token, map[string]interface{}{"related": []fiber.Map{{"id": otherID, "proof": proof}}})
+	}
+	assert.Equal(t, int64(0), relatedPairs(userID, otherID))
+}
+
+// The browser keeps ten accounts at most, so no more than that are read from one request.
+func TestPostSessionRelatedReadsTenAccountsAtMost(t *testing.T) {
+	prefix := uniquePrefix("related_many")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	list := []fiber.Map{}
+	for i := 0; i < 10; i++ {
+		list = append(list, fiber.Map{"id": 1, "proof": "no"})
+	}
+	list = append(list, fiber.Map{"id": otherID, "proof": signInProofFor(t, otherID)})
+	postRelated(t, token, map[string]interface{}{"related": list})
+	assert.Equal(t, int64(0), relatedPairs(userID, otherID))
 }
 
 // ---------------------------------------------------------------------------
@@ -3985,7 +4148,7 @@ func TestDeletedUserLinkLogin(t *testing.T) {
 	assert.NotEmpty(t, result["jwt"])
 }
 
-func TestGetSessionInventsNameFromEmail(t *testing.T) {
+func TestGetSessionInventsNameNotFromEmail(t *testing.T) {
 	t.Run("Session returns invented display name when user has no name set", func(t *testing.T) {
 		db := database.DBConn
 		// Keep local part under 32 chars so TidyName does not truncate it.
@@ -3996,7 +4159,7 @@ func TestGetSessionInventsNameFromEmail(t *testing.T) {
 		var userID uint64
 		db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&userID)
 
-		// Add a real email — local part should become the display name.
+		// Add a real email. The made-up name must not come from it.
 		db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", userID, localPart+"@example.com")
 
 		_, token := CreateTestSession(t, userID)
@@ -4009,7 +4172,10 @@ func TestGetSessionInventsNameFromEmail(t *testing.T) {
 		var resp2 map[string]interface{}
 		json.NewDecoder(resp.Body).Decode(&resp2)
 		me, _ := resp2["me"].(map[string]interface{})
-		assert.Equal(t, localPart, me["displayname"], "Session should invent display name from email local part")
+		name, _ := me["displayname"].(string)
+		assert.NotEmpty(t, name)
+		assert.NotEqual(t, "A freegler", name)
+		assert.NotContains(t, name, localPart, "a made-up name must not come from the email address")
 	})
 }
 
@@ -4351,17 +4517,7 @@ func TestLoginLinkWritesLoginLog(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	db := database.DBConn
 
-	lpBody, _ := json.Marshal(map[string]interface{}{
-		"action": "LostPassword",
-		"email":  fmt.Sprintf("%s@test.com", prefix),
-	})
-	lpReq := httptest.NewRequest("POST", "/api/session", bytes.NewReader(lpBody))
-	lpReq.Header.Set("Content-Type", "application/json")
-	getApp().Test(lpReq)
-
-	var linkKey string
-	db.Raw("SELECT credentials FROM users_logins WHERE userid = ? AND type = 'Link' LIMIT 1", userID).Scan(&linkKey)
-	assert.NotEmpty(t, linkKey)
+	linkKey := giveLinkKey(userID)
 
 	body, _ := json.Marshal(map[string]interface{}{"u": userID, "k": linkKey})
 	req := httptest.NewRequest("POST", "/api/session", bytes.NewReader(body))

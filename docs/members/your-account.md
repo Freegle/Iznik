@@ -1,7 +1,8 @@
 ---
-last_reviewed: 2026-12-23
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
+  - iznik-nuxt3/pages/merge.vue
   - iznik-nuxt3/pages/settings/**
   - iznik-nuxt3/components/settings/**
   - iznik-nuxt3/pages/unsubscribe/**
@@ -51,6 +52,9 @@ There is also a weekly **Community Event Roundup** email (sent Thursdays) listin
 events. It is on by default and can be turned off in Settings.
 
 If you are in the app, you can also turn on a **daily push notification** of new posts.
+
+When you sign out of the app (from the next app update), that phone stops getting your
+notifications. Your other phones and tablets still get them.
 
 **Freegle updates** in Settings is news and ways to support Freegle, including fundraising
 emails and the newsletters your community's volunteers send. It is on if you left the box under the
@@ -103,7 +107,9 @@ You can change any of it, or turn everything off, on the Settings page.
 
 ## Your profile and ratings
 
-- Set a **display name** and, if you like, a **profile photo** (or hide it).
+- Set a **display name** and, if you like, a **profile photo** (or hide it). If you have not given
+  a name, Freegle makes one up for you, such as "Tompos". It never uses your email address or phone
+  number. You can change it in Settings at any time.
 - Write an **About Me** so people you freegle with know a little about you. Freegle will
   occasionally prompt you to add or refresh this.
 - Other members can leave you **ratings** (a thank-you and thumbs up or down) on your
@@ -129,16 +135,33 @@ community statistics and so you always have a record of what you gave or receive
 ## Account and privacy
 
 - **Change your email or password**, add a second email, or update your home postcode
-  under Account settings. If Freegle cannot deliver to your email (it is "bouncing") you
-  will see a warning and can fix it here. A TrashNothing address (one ending
+  under Account settings. We email a new address a link to confirm it. The link works for 7 days. If you open it
+  where you are not signed in, we ask you to sign in to the account you added the address to, and
+  then confirm it straight away.
+  If it is out of date, add the address again and we will send a new one. If Freegle cannot
+  deliver to your email (it is "bouncing") you will see a warning and can fix it here. A
+  TrashNothing address (one ending
   `@user.trashnothing.com`) can't be added here: only TrashNothing links one to an account,
   so use your own email address.
+- **If the address is already on another Freegle account**, confirming it joins that account to
+  the one that asked for the address. Its posts and chats move across, and it closes. The email
+  we send names the account that asked. If both are yours, sign in to the one you want to keep and then
+  click the link. If you get an email like this and do not know the other account, do not click.
+  Ignore it and nothing will change. A few accounts can't be joined, such as one from
+  TrashNothing. Then only the address moves, and the email says so.
 - **Address book**: save one or more addresses to share quickly in chat when arranging
   collection.
 - **Download your data** (`/mydata`): see everything Freegle holds about you and download
   it, for your right to access your data.
-- **Duplicate accounts**: if Freegle spots two accounts that look like the same person, it
-  offers to **merge** them (`/merge`), and you choose which email to keep.
+- **Duplicate accounts**: if a volunteer thinks you have two accounts, we email each of them
+  a link to the **merge** page (`/merge`). If you would rather keep them separate, you can
+  ignore the email: nothing changes unless somebody says yes. When you say yes and choose
+  which email to keep, we email your other account to check. If that account says yes too,
+  we combine them straight away. If either account says no, they stay separate for good.
+  If nobody says no within a week, we combine them, and we email both addresses to say so.
+  If we can't email your other account, one of our volunteers decides instead.
+  Only say yes if both accounts are yours, because whoever uses either one will be able to
+  use the combined account.
 - **Deactivate or delete**: you can permanently delete your account from **Unsubscribe**
   (`/unsubscribe`). This is permanent. If you are logged out, enter your email and open
   the link we send you. The link logs you in and then asks "Permanently delete your account?".
@@ -161,7 +184,8 @@ community statistics and so you always have a record of what you gave or receive
   with a photo if you can. Stories with a photo are the ones Freegle can share to
   get more people freegling, and good stories may feature in a community newsletter.
 - **Community events** (`/communityevents`) and **volunteering** (`/volunteerings`):
-  browse and add local events and volunteering opportunities.
+  browse and add local events and volunteering opportunities. You can edit yours after it is
+  approved, and move it to another community, but not make a local opportunity national.
 - **Invite a friend** (`/promote`): invite someone by email, or print a poster.
 - **The app** (`/mobile`): the Freegle app does everything the site does, plus native
   camera, push notifications and calendar integration.

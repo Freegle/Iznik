@@ -2,8 +2,6 @@ package user
 
 import (
 	"crypto/rand"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +22,7 @@ import (
 	"github.com/freegle/iznik-server-go/location"
 	"github.com/freegle/iznik-server-go/lockdown"
 	log2 "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/queue"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
@@ -234,6 +233,15 @@ func hideSensitiveFields(user *User, myid uint64) {
 			user.Newsfeedmodstatus = nil
 			user.Tnuserid = nil
 			user.Ljuserid = nil
+
+			// The stored name can be an email address, and a deleted member's is still there
+			// until the account is erased. Others see the name as displayed.
+			displayname := user.Displayname
+			user.Fullname = &displayname
+
+			// The bounce reason is the remote server's text, which often quotes the address.
+			user.Bouncereason = nil
+			user.Bounceat = nil
 		}
 	}
 }
@@ -257,7 +265,7 @@ func hideTNIdentityFromAnonymous(user *User, myid uint64, tnuserid *uint64) {
 }
 
 func GetUserByEmail(c *fiber.Ctx) error {
-	email := c.Params("email")
+	email := utils.PathParam(c, "email")
 
 	if email == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "Email parameter required")
@@ -322,6 +330,7 @@ func GetUser(c *fiber.Ctx) error {
 			// Freegle users.
 			tnuserid := user.Tnuserid
 			ljuserid := user.Ljuserid
+			fullname := user.Fullname
 
 			hideSensitiveFields(&user, myid)
 			enrichUserForModtools(&user, id, myid, modtools)
@@ -340,9 +349,8 @@ func GetUser(c *fiber.Ctx) error {
 
 			// Mod-or-above callers (Moderator/Support/Admin systemrole) get
 			// tnuserid/ljuserid restored even when not a mod of a shared group
-			// with the target. authMiddleware sets c.Locals("userRole") only
-			// AFTER c.Next() (so it can overlap the auth query with the handler
-			// via goroutine), so we have to check the caller's role here.
+			// with the target. authMiddleware only knows the caller's role AFTER
+			// c.Next() (its query overlaps the handler), so we look it up here.
 			// Skip the systemrole lookup when there's nothing to restore or
 			// when this is a self-fetch (hideSensitiveFields didn't strip).
 			if (tnuserid != nil || ljuserid != nil) && myid > 0 && myid != id && auth.IsSystemMod(myid) {
@@ -358,6 +366,7 @@ func GetUser(c *fiber.Ctx) error {
 			// (e.g. after a merge), and creates one if none exists at all.
 			if isPartner {
 				user.Email = GetOrCreateInternalEmail(database.DBConn, id)
+				user.Fullname = fullname
 				user.Tnuserid = tnuserid
 				user.Ljuserid = ljuserid
 			}
@@ -434,20 +443,31 @@ func GetUser(c *fiber.Ctx) error {
 }
 
 func GetExpectedReplies(id uint64) []uint64 {
-	var expectedReplies []uint64
+	var chatids []uint64
+	expectedReplies(database.DBConn, id).Select("DISTINCT(chatid)").Pluck("chatid", &chatids)
+	return chatids
+}
 
-	db := database.DBConn
+// expectedReplies is the start of a query for the recent chat messages that the member was asked to reply to
+// and has not, although they have been on the site since.
+//
+// users_expected keeps every reply ever expected, and 99% of them are too old to count, but only chat_messages
+// has their dates. Ids rise with time, so the old ones are left out by id, without looking each one up. The id
+// comes from messages from 90 days earlier still, the life of a post, because a reply to a bulk offer is
+// rewritten, with a new date, when the member changes what they would like. It takes the lowest of 20 ids in
+// case one of them is out of order.
+func expectedReplies(db *gorm.DB, id uint64) *gorm.DB {
+	const day = "2006-01-02"
+	start := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT)
 
-	start := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
-	db.Table("users_expected").
-		Select("DISTINCT(chatid)").
+	return db.Table("users_expected").
 		Joins("INNER JOIN users ON users.id = users_expected.expectee").
 		Joins("INNER JOIN chat_messages ON chat_messages.id = users_expected.chatmsgid").
-		Where("expectee = ? AND chat_messages.date >= ? AND replyexpected = 1 AND replyreceived = 0 AND TIMESTAMPDIFF(MINUTE, chat_messages.date, users.lastaccess) >= ?",
-			id, start, utils.CHAT_REPLY_GRACE).
-		Pluck("chatid", &expectedReplies)
-
-	return expectedReplies
+		Where("expectee = ?", id).
+		Where("users_expected.chatmsgid >= COALESCE((SELECT MIN(older.id) FROM "+
+			"(SELECT id FROM chat_messages WHERE date >= ? ORDER BY date LIMIT 20) older), 0)", start.AddDate(0, 0, -utils.OPEN_AGE).Format(day)).
+		Where("chat_messages.date >= ? AND replyexpected = 1 AND replyreceived = 0", start.Format(day)).
+		Where("TIMESTAMPDIFF(MINUTE, chat_messages.date, users.lastaccess) >= ?", utils.CHAT_REPLY_GRACE)
 }
 
 func GetMemberships(id uint64) []Membership {
@@ -487,35 +507,23 @@ const inventNameAttempts = 10
 // "A freegler". So storing a suspicious name is a one-way trap — the user
 // displays as "A freegler" forever and we never invent again.
 //
-// Both sources can produce one. Role addresses (info@, support@, admin@) are
-// common, and a trigram-generated word lands on an authority word like "team"
-// or "update" often enough to have failed CI.
+// A trigram-generated word lands on an authority word like "team" or "update"
+// often enough to have failed CI.
 func usableInventedName(name string) bool {
 	return name != "" && name != "A freegler" && !isSuspiciousName(name)
 }
 
-// InventName derives a display name from the user's email address and stores it
-// as the user's fullname. Returns the invented name, or "A freegler"
-// if no usable email is found.
+// InventName makes up a display name for someone who gave none and stores it
+// as their fullname. The name comes from GenerateName only, never from an email
+// address, because everyone can see it. Returns "A freegler" if no usable name
+// comes up.
 func InventName(db *gorm.DB, id uint64) string {
-	// Try the email local part first (V1 parity: use real email when it's clean).
-	var email string
-	db.Table("users_emails").Select("email").Where("userid = ?", id).Order("preferred DESC, id ASC").Limit(1).Scan(&email)
-
-	var name string
-	if at := strings.Index(email, "@"); at > 0 {
-		name = utils.TidyName(email[:at])
-	}
-
-	// Fall back to a trigram-generated name when the email local part is
-	// unusable, retrying until we get one we can actually keep.
-	if !usableInventedName(name) {
-		name = ""
-		for i := 0; i < inventNameAttempts; i++ {
-			if candidate := utils.GenerateName(); usableInventedName(candidate) {
-				name = candidate
-				break
-			}
+	// Retry until we get a name we can actually keep.
+	name := ""
+	for i := 0; i < inventNameAttempts; i++ {
+		if candidate := utils.GenerateName(); usableInventedName(candidate) {
+			name = strings.ToUpper(candidate[:1]) + candidate[1:]
+			break
 		}
 	}
 
@@ -1454,8 +1462,9 @@ func enrichUserForModtools(u *User, id uint64, myid uint64, modtools bool) {
 	var modmails uint64
 	var wg sync.WaitGroup
 
-	// Fetch memberships for authenticated requests only.
-	if myid > 0 {
+	// Memberships, with each one's role and mail settings, are for the member, their
+	// moderators and system moderators.
+	if myid > 0 && (myid == id || auth.IsSystemMod(myid) || IsModOfUser(myid, id)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -2059,6 +2068,18 @@ func handleAddEmail(c *fiber.Ctx, db *gorm.DB, myid uint64, req UserPostRequest)
 		primaryVal = 1
 	}
 
+	// A member uses this only to choose which of their own addresses comes first. A new address
+	// is added from Settings, which mails it to check that it is theirs, so here only Support and
+	// Admin may add one, for anybody.
+	if existingID == 0 || existingUID == nil || *existingUID != targetID {
+		if !auth.IsAdminOrSupport(myid) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 5, "status": "Please add a new email address from Settings, which sends it a mail to check it is yours."})
+		}
+		if refusal := AddressRefusal(db, email); refusal != "" {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 12, "status": refusal})
+		}
+	}
+
 	if existingID > 0 {
 		if existingUID != nil && *existingUID == targetID {
 			// Already on this user — update preferred if needed.
@@ -2289,18 +2310,33 @@ func PutUser(c *fiber.Ctx) error {
 	respondExisting := func(existingUID uint64) error {
 		// Authenticated callers (e.g. moderators using Add Member in ModTools) get the existing
 		// user's ID back — idempotent, mirrors PHP v1 behaviour for mods.
+		// Only moderators: anyone else would learn whose address it is.
 		myid := WhoAmI(c)
-		if myid > 0 {
+		if myid > 0 && (auth.IsModOfAnyGroup(myid) || auth.IsSystemMod(myid)) {
 			return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": existingUID})
 		}
 
 		// If they provided a correct password, treat signup as login — avoids
 		// forcing users to switch to the login screen and re-enter credentials.
-		if req.Password != "" && auth.VerifyPassword(existingUID, req.Password) {
+		// It is a password check like any login, so it shares the login back-off.
+		accountKey := loginbackoff.UserKey(existingUID)
+		if req.Password != "" {
+			if held, err := loginbackoff.HeldBack(c, accountKey); held {
+				return err
+			}
+			if !auth.VerifyPassword(existingUID, req.Password) {
+				loginbackoff.Failed(c, accountKey)
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+					"ret":    2,
+					"status": "That email is already in use",
+				})
+			}
+
 			persistent, jwtString, err := auth.CreateSessionAndJWT(c, existingUID, auth.LoginMethodPassword)
 			if err != nil {
 				return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 			}
+			loginbackoff.Succeeded(accountKey)
 			return c.JSON(fiber.Map{
 				"ret":        0,
 				"status":     "Success",
@@ -2363,14 +2399,7 @@ func PutUser(c *fiber.Ctx) error {
 		password = utils.RandomHex(4) // 8 char random hex password
 	}
 
-	// Hash with sha1+salt and store.
-	salt := os.Getenv("PASSWORD_SALT")
-	if salt == "" {
-		salt = "zzzz"
-	}
-	h := sha1.New()
-	h.Write([]byte(password + salt))
-	hashed := hex.EncodeToString(h.Sum(nil))
+	hashed, salt := auth.NewPasswordCredentials(password)
 
 	canon := CanonicalizeEmail(email)
 	var newUserID uint64
@@ -2869,6 +2898,17 @@ func PatchUser(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
 	}
 
+	// An address that can't be added is refused before anything is written.
+	address := ""
+	if req.Email != nil {
+		address = CleanEmailAddress(*req.Email)
+	}
+	if address != "" {
+		if refusal := AddressRefusal(db, address); refusal != "" {
+			return fiber.NewError(fiber.StatusBadRequest, refusal)
+		}
+	}
+
 	// Determine which user to update. Settings, relevantallowed, and
 	// newslettersallowed can be updated by a mod acting on a member.
 	// Other fields (displayname, aboutme, email, etc.) are self-only.
@@ -2887,6 +2927,26 @@ func PatchUser(c *fiber.Ctx) error {
 
 			if sharedModGroup > 0 {
 				targetID = req.ID
+			}
+		}
+	}
+
+	// A moderator changing a member's settings may not change Support or Admin accounts, and
+	// may not change canmerge: that is the member's own choice about merging their account.
+	if targetID != myid && !auth.IsAdminOrSupport(myid) {
+		if (req.Settings != nil || req.Relevantallowed != nil || req.Newslettersallowed != nil) && auth.IsAdminOrSupport(targetID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Support or Admin can change the settings of a Support or Admin account")
+		}
+		if req.Settings != nil {
+			var incoming map[string]json.RawMessage
+			if json.Unmarshal(*req.Settings, &incoming) == nil {
+				if _, ok := incoming["canmerge"]; ok {
+					delete(incoming, "canmerge")
+					if cleaned, err := json.Marshal(incoming); err == nil {
+						stripped := json.RawMessage(cleaned)
+						req.Settings = &stripped
+					}
+				}
 			}
 		}
 	}
@@ -2989,12 +3049,13 @@ func PatchUser(c *fiber.Ctx) error {
 		SaveAboutMe(db, myid, *req.Aboutme)
 	}
 
-	if req.Email != nil && *req.Email != "" {
+	if address != "" && loginbackoff.MailAllowed(queue.TaskEmailVerify, loginbackoff.UserKey(myid), "email:"+strings.ToLower(address)) {
 		// Queue email verification rather than adding directly.
 		// New addresses must be verified before being linked to the account.
+		// A few times in ten minutes at most, for the member and for the address.
 		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
 			"user_id": myid,
-			"email":   strings.TrimSpace(*req.Email),
+			"email":   address,
 		}); err != nil {
 			// Log but don't fail the whole request.
 			fmt.Printf("Failed to queue email verify for user %d: %v\n", myid, err)
@@ -3012,8 +3073,7 @@ func PatchUser(c *fiber.Ctx) error {
 			targetID = req.ID
 		}
 
-		salt := auth.GetPasswordSalt()
-		hashed := auth.HashPassword(*req.Password, salt)
+		hashed, salt := auth.NewPasswordCredentials(*req.Password)
 		uid := strconv.FormatUint(targetID, 10)
 		db.Table("users_logins").Clauses(clause.OnConflict{
 			DoUpdates: clause.Assignments(map[string]interface{}{
@@ -3132,6 +3192,12 @@ func LimboUser(c *fiber.Ctx) error {
 
 		if targetModRole != "" {
 			return fiber.NewError(fiber.StatusForbidden, "Cannot delete a moderator/owner — they must demote first")
+		}
+
+		// Only Admin removes a Support or Admin account. A former moderator with no community
+		// keeps the Moderator role, and Support removing those is ordinary work.
+		if !auth.IsAdmin(myid) && auth.IsAdminOrSupport(targetID) {
+			return fiber.NewError(fiber.StatusForbidden, "Only Admin can delete a Support or Admin account")
 		}
 
 		if err := queue.QueueTask(queue.TaskUserForget, map[string]interface{}{
@@ -3265,6 +3331,8 @@ func softLimboUser(db *gorm.DB, targetID uint64, byUser uint64) {
 		"user":      targetID,
 		"byuser":    byUser,
 	})
+	// A moderator who has left every community is no longer a moderator.
+	SyncSystemRole(db, targetID)
 }
 
 // handleUserUnsubscribe puts a target user into a recoverable limbo (soft-delete)
@@ -3304,13 +3372,13 @@ func systemRoleRank(role string) int {
 	return 0
 }
 
-// MayMergeAccounts reports whether myid may merge the two accounts, or offer to. Admin may merge any
+// MayMergeAccounts reports whether myid may decide about merging the two accounts. Admin may merge any
 // two accounts. Everyone else is held to their own system role: the merge keeps the higher system role,
 // so neither account may hold a higher system role than the person merging, which means a merge never
 // raises anyone above the person doing it. Support may therefore merge anything except an Admin
 // account, and a moderator cannot absorb a Support or Admin account, as source or as target. A
-// moderator must also moderate both accounts, and either may be their own. Two Moderator accounts may
-// be merged.
+// moderator must also moderate both accounts. Keeping two accounts apart needs only this; merging them, or
+// offering to, needs MayStartMerge as well.
 func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	var mine string
 	database.DBConn.Table("users").Where("id = ?", myid).Limit(1).Pluck("systemrole", &mine)
@@ -3337,6 +3405,51 @@ func MayMergeAccounts(myid, id1, id2 uint64) bool {
 	}
 
 	return IsModOfUser(myid, id1) && IsModOfUser(myid, id2)
+}
+
+// MayStartMerge reports whether myid may merge the two accounts, or offer to, and if not, what to do
+// instead. It is MayMergeAccounts; an account that owns a community needs an owner of it (OwnersOutOfReach);
+// and below Support neither account may be the caller's own: confirming
+// its address is how somebody shows that a second account is theirs. An offer is no different, because it
+// goes through on one yes when the other account has not answered within a week.
+func MayStartMerge(myid, id1, id2 uint64) (bool, string) {
+	if !MayMergeAccounts(myid, id1, id2) {
+		return false, MayNotMergeMessage(myid)
+	}
+
+	if len(OwnersOutOfReach(myid, []uint64{id1, id2})) > 0 {
+		return false, MsgOnlyOwnersMergeOwners
+	}
+
+	if (id1 == myid || id2 == myid) && !auth.IsAdminOrSupport(myid) {
+		return false, "You can't merge your own accounts here. To join them, add the other account's email " +
+			"address in Settings on the website, then confirm it from the email we send."
+	}
+
+	return true, ""
+}
+
+// MsgOnlyOwnersMergeOwners is the refusal when one of the accounts is an owner of a community that the
+// person merging does not own.
+const MsgOnlyOwnersMergeOwners = "One of these accounts is an owner of a community. Only an owner of that " +
+	"community, Support or Admin can merge it."
+
+// OwnersOutOfReach returns those of ids that are an Owner of a community that myid is not an Owner of.
+// Only owners act on owners, as for changing, removing or banning one, so such an account may only be
+// merged, or offered a merge, by an owner of each community it owns, Support or Admin. Support and Admin
+// get none back.
+func OwnersOutOfReach(myid uint64, ids []uint64) []uint64 {
+	out := []uint64{}
+	if len(ids) == 0 || auth.IsAdminOrSupport(myid) {
+		return out
+	}
+
+	database.DBConn.Table("memberships theirs").Distinct("theirs.userid").
+		Where("theirs.userid IN ? AND theirs.role = ?", ids, utils.ROLE_OWNER).
+		Where("NOT EXISTS (SELECT 1 FROM memberships mine WHERE mine.userid = ? AND mine.groupid = theirs.groupid AND mine.role = ?)",
+			myid, utils.ROLE_OWNER).
+		Pluck("theirs.userid", &out)
+	return out
 }
 
 // MayNotMergeMessage is the refusal when MayMergeAccounts says no. It says what the rule is and who can
@@ -3395,8 +3508,8 @@ func MayMergeSidesSQL(myid uint64, a, b string) (string, []interface{}) {
 
 // handleMerge merges user id1 (discard) into user id2 (keep).
 // UI text: "merge FROM the first user INTO the second user" → id1=discard, id2=keep.
-// Admin/Support can always merge. A moderator can merge two accounts they moderate, including their
-// own, as long as neither holds a higher system role than the moderator does.
+// Admin/Support can always merge. A moderator can merge two accounts they moderate, as MayStartMerge
+// allows.
 func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 	// Early gate: must be at least a moderator of some group (or admin/support) to call this
 	// endpoint. This prevents unauthenticated/regular users from probing email existence.
@@ -3449,8 +3562,8 @@ func handleMerge(c *fiber.Ctx, myid uint64, req UserPostRequest) error {
 		return fiber.NewError(fiber.StatusBadRequest, "Cannot merge a user with themselves")
 	}
 
-	if !MayMergeAccounts(myid, uint64(req.ID1), uint64(req.ID2)) {
-		return fiber.NewError(fiber.StatusForbidden, MayNotMergeMessage(myid))
+	if ok, why := MayStartMerge(myid, uint64(req.ID1), uint64(req.ID2)); !ok {
+		return fiber.NewError(fiber.StatusForbidden, why)
 	}
 
 	// MergeUsersTx refuses a TrashNothing account, with another or with a Freegle account, whoever
@@ -3498,6 +3611,12 @@ func userOptedOutOfMerge(db *gorm.DB, id uint64) bool {
 // stranded chat rooms and wrote no log row.
 // docs/developers/reference/account-merge.md says what a merge does in plain words.
 func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
+	return MergeUsersTxClaiming(db, id1, id2, byuser, nil)
+}
+
+// MergeRefusal says why two accounts may never be merged, whichever is kept, or returns nil.
+// MergeUsersTx checks it first; a merge offer checks it at the first yes as well.
+func MergeRefusal(db *gorm.DB, id1, id2 uint64) error {
 	// TrashNothing accounts are never merged, with each other or with a Freegle account
 	// (.claude/rules/conventions.md). Only a TN id says who a TN member is, and a merge keeps one
 	// account and deletes the other with whatever it held. Two accounts of one TN member are left
@@ -3525,6 +3644,17 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 		return fiber.NewError(fiber.StatusBadRequest, "One of these accounts has asked not to be merged.")
 	}
 
+	return nil
+}
+
+// MergeUsersTxClaiming is MergeUsersTx with claim run first inside the merge's transaction. When
+// claim returns an error nothing is merged and that error is returned. A merge offer uses it to
+// mark itself accepted in the same transaction, so two answers at once cannot both merge.
+func MergeUsersTxClaiming(db *gorm.DB, id1, id2, byuser uint64, claim func(tx *gorm.DB) error) error {
+	if err := MergeRefusal(db, id1, id2); err != nil {
+		return err
+	}
+
 	// All merge operations run inside a single transaction (V1 parity).
 	// id1 = DISCARD (source), id2 = KEEP (destination). All data moves FROM id1 TO id2.
 	tx := db.Begin()
@@ -3538,6 +3668,12 @@ func MergeUsersTx(db *gorm.DB, id1, id2, byuser uint64) error {
 			tx.Rollback()
 		}
 	}()
+
+	if claim != nil {
+		if err := claim(tx); err != nil {
+			return err
+		}
+	}
 
 	// ── SECTION A: emails, memberships ──────────────────────────────────────────
 

@@ -567,6 +567,23 @@ class EeeSqliteServiceTest extends TestCase
         $this->assertCount(1, $limited);
     }
 
+    public function test_delete_samples_for_messages_removes_them_from_every_item_type(): void
+    {
+        $service = $this->newService();
+
+        $service->recordItemTypeSample('Toaster', [
+            $this->sampleAttachment(['messageid' => 1, 'attid' => 1, 'externaluid' => 'a']),
+        ]);
+        $service->recordItemTypeSample('Kettle', [
+            $this->sampleAttachment(['messageid' => 1, 'attid' => 2, 'externaluid' => 'b']),
+            $this->sampleAttachment(['messageid' => 2, 'attid' => 3, 'externaluid' => 'c']),
+        ]);
+
+        $this->assertSame(2, $service->deleteSamplesForMessages([1]));
+        $this->assertSame([2], $service->getSampleMessageIds(PHP_INT_MAX));
+        $this->assertFalse($service->hasSampleForItemType('Toaster'));
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // getMessageidsForModel()
     // ─────────────────────────────────────────────────────────────────────────

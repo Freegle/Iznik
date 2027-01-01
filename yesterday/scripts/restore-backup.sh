@@ -513,11 +513,10 @@ update_status "building" "Building containers..."
 # - base: shared base image
 # - apiv2: Go API (compiles at startup, needs go modules in image)
 # - freegle-dev-local/modtools-dev-local: Nuxt dev containers (need npm deps in image)
-# - status: Status page
 echo "Building base image..."
 docker compose build base 2>&1 | tail -3
 echo "Building application containers..."
-docker compose build apiv2 freegle-dev-local modtools-dev-local status 2>&1 | tail -5
+docker compose build apiv2 freegle-dev-local modtools-dev-local 2>&1 | tail -5
 echo "✅ Container build complete"
 
 echo ""

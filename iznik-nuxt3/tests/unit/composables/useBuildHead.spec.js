@@ -248,6 +248,16 @@ describe('buildHead', () => {
       )
     })
 
+    it('decodes entities written as numbers, as the API writes a quote', async () => {
+      const { seoDescription } = await import('~/composables/useBuildHead')
+      expect(
+        seoDescription('Our &#34;give and take&#34; day &#x2013; it&#39;s free')
+      ).toBe('Our "give and take" day \u2013 it\'s free')
+      expect(seoDescription('&#0; &#1114112; &#abc;')).toBe(
+        '&#0; &#1114112; &#abc;'
+      )
+    })
+
     it('leaves non-HTML angle brackets alone', () => {
       const result = buildHead(
         mockRoute,

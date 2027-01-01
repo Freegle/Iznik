@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildTopicTriagePrompt, buildQuestionPrompt } from '../analysis-tasks.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const workflowPath = join(__dirname, '../../workflow.json')
@@ -446,29 +447,23 @@ describe('actions.ts — ci_router_decide budget and skip rules', () => {
   })
 })
 
-describe('PARALLEL_ANALYZE_AND_FIX prompt — triage must emit the post number', () => {
-  const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
+describe('triage prompt — must emit the post number', () => {
+  const prompt = buildTopicTriagePrompt(10010, 't', [], '')
 
   // persist_classifications keys discourse_bug on (topic, post) and silently
   // skips anything missing either. On 2026-08-06 the triage delegate returned
-  // Michael's ModTools report with no post field, so WORK_ROUTER dispatched
+  // a ModTools report with no post field, so WORK_ROUTER dispatched
   // "10010.undefined" and the bug was never recorded.
   it('requires the post number as a classification field', () => {
-    const idx = prompt.indexOf('STEP 6. Classify each fetched post')
-    expect(idx).toBeGreaterThan(-1)
-    const block = prompt.slice(idx, idx + 700)
-    expect(block).toContain('- post:')
-    expect(block).toContain('post_stream.posts[].post_number')
+    expect(prompt).toContain('- post: the post_number')
   })
 
   it('requires the topic id too', () => {
-    const idx = prompt.indexOf('STEP 6. Classify each fetched post')
-    expect(prompt.slice(idx, idx + 700)).toContain('- topic:')
+    expect(prompt).toContain('- topic: 10010')
   })
 
   it('spells out that a classification without it is discarded', () => {
-    const idx = prompt.indexOf('STEP 6. Classify each fetched post')
-    expect(prompt.slice(idx, idx + 700)).toContain('DISCARDED')
+    expect(prompt).toContain('DISCARDED')
   })
 })
 
@@ -502,23 +497,15 @@ describe('driver.ts — PARSE_ONLY stops before fixing states', () => {
   })
 })
 
-describe('PARALLEL_ANALYZE_AND_FIX prompt — Discourse auth header', () => {
-  const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
+describe('analysis tasks — Discourse auth header', () => {
+  const code = readFileSync(join(__dirname, '../analysis-tasks.ts'), 'utf8')
 
   // Verified live 2026-08-06: `Api-Key` alone returns 200, while
-  // `User-Api-Key` + `Api-Username` returns 403. Six of twenty-one triage
-  // delegates lost their topic entirely to that 403.
-  it('uses the Api-Key header for topic fetches', () => {
-    expect(prompt).toContain('curl -s -H "Api-Key: <key>"')
-  })
-
-  it('never tells a delegate to send the rejected User-Api-Key pair', () => {
-    expect(prompt).not.toContain('-H "User-Api-Key')
-    expect(prompt).not.toContain('Api-Username: Edward_Hibbert')
-  })
-
-  it('warns at the key-fetch step that the pair is rejected', () => {
-    expect(prompt).toContain('REJECTED with HTTP 403')
+  // `User-Api-Key` + `Api-Username` returns 403.
+  it('uses the Api-Key header alone for topic fetches', () => {
+    expect(code).toContain("headers: { 'Api-Key': key }")
+    expect(code).not.toContain('User-Api-Key')
+    expect(code).not.toContain('Api-Username')
   })
 })
 
@@ -532,13 +519,13 @@ describe('question answering is wired into the parallel batch', () => {
   it('dispatches one task per unanswered question', () => {
     const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
     expect(prompt).toContain('context._action_list_unanswered_questions.questions')
-    expect(prompt).toContain("id: 'question-<topic>-<post>'")
-    expect(prompt).toContain('ANSWERS=[')
+    expect(prompt).toContain('"id": "question-<topic>-<post>"')
+    expect(buildQuestionPrompt(1, 2, 't', [])).toContain('ANSWERS=[')
   })
 
-  it('tells the answering delegate to research rather than guess, and never to post', () => {
-    const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
-    expect(prompt).toContain('do NOT post anything to Discourse')
+  it('tells the answering session to research rather than guess, and never to post', () => {
+    const prompt = buildQuestionPrompt(1, 2, 't', [])
+    expect(prompt).toContain('you post nothing')
     expect(prompt).toContain('do not answer from memory')
     expect(prompt).toContain('needsHuman')
   })
@@ -559,11 +546,11 @@ describe('question answering is wired into the parallel batch', () => {
 // ── Reports that are too vague to act on ─────────────────────────────────
 
 describe('triage supplies what the specificity check needs', () => {
-  const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
+  const prompt = buildTopicTriagePrompt(1, 't', [], '')
 
-  it('asks for a screenshot flag, read before the HTML is stripped', () => {
+  it('asks for a screenshot flag, taken from the HTML the driver read', () => {
     expect(prompt).toContain('has_screenshot')
-    expect(prompt).toContain('BEFORE you strip it')
+    expect(prompt).toContain("the post's has_image value")
   })
 
   it('asks for the member and group the post names, and forbids guessing them', () => {
@@ -573,5 +560,36 @@ describe('triage supplies what the specificity check needs', () => {
 
   it('tells triage not to judge specificity itself', () => {
     expect(prompt).toContain('NOT SPECIFIC ENOUGH')
+  })
+})
+
+// ── Outside text never reaches a session with a shell ─────────────────────
+
+describe('prompts and outside text', () => {
+  const all = JSON.stringify(workflow.states)
+
+  it('no prompt tells a session to read .env', () => {
+    expect(all).not.toMatch(/grep [A-Z_]+ \S*\.env/)
+    expect(all).not.toMatch(/FreegleDockerWSL\/\.env/)
+  })
+
+  it('PARALLEL_FIX_BUGS does not put the report text in a fix task', () => {
+    const prompt: string = workflow.states.PARALLEL_FIX_BUGS.prompt
+    expect(prompt).not.toContain('<originalPostText>')
+    expect(prompt).not.toContain('Full report:')
+  })
+
+  it('pull request comments are read only through the write-access filter', () => {
+    expect(all).not.toMatch(/gh pr view <n> --comments/)
+    expect(workflow.states.PARALLEL_FIX_BUGS.prompt).toContain('dist/pr-comments.js')
+  })
+
+  it('analysis tasks are structured, with no task text for the brain to fill in', () => {
+    const prompt: string = workflow.states.PARALLEL_ANALYZE_AND_FIX.prompt
+    expect(prompt).toContain('"kind": "topic"')
+    expect(prompt).toContain('"kind": "sentry"')
+    expect(prompt).toContain('"kind": "question"')
+    expect(prompt).not.toContain('SENTRY_AUTH_TOKEN')
+    expect(prompt).not.toContain('profile.json')
   })
 })

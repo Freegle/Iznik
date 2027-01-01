@@ -217,7 +217,7 @@ class MatchedPosts extends MjmlMailable implements DescribesMemberContent
             'viewUrl' => $this->trackedResourceUrl('s', (int) $message->id, "v{$index}", $userSite . '/message/' . $message->id),
             'messageUrl' => $this->trackedResourceUrl('m', (int) $message->id, "p{$index}", $userSite . '/message/' . $message->id . '?reply=1'),
             'distanceText' => $distanceText,
-            'posterName' => $posterUser?->displayname ?? $message->fromname ?? 'A Freegler',
+            'posterName' => $message->posterName('A Freegler'),
             'posterAvatarUrl' => $this->resolveAvatarUrl($posterUser, 36),
             'groupName' => $groupName,
             'groupUrl' => $groupUrl,

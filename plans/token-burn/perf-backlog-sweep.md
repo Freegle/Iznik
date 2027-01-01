@@ -1,7 +1,7 @@
 # Candidate: clear the performance backlog, each fix proved by a count
 
 Status: draft
-Last reviewed: 2026-12-09
+Last reviewed: 2026-12-29
 
 ## Goal
 
@@ -25,6 +25,50 @@ node, and for the money spent on its headroom. It ends in four PRs.
   costs less, for example the chat list poll (D6) was 10.1% of db3 statement time, the digest
   ticks (D8) 28.1% of db2 threads for 3.4 hours, and the held-replies scan (D12) 3.0% of db2
   threads (backlog, 2026-10-03; old figures, see the next section).
+
+## Measured on production, 29 December 2026
+
+Edward gave the night of 28 to 29 December to this. The shares are of the main database (db3), 15 to 29
+December: 736 hours in the statement report, and 79 more in prepared statements, which that report leaves out.
+Read them with `events_statements_summary_global_by_event_name` (`statement/com/Execute`) and, by table, with
+`table_io_waits_summary_by_table`. The routing and spatial services use prepared statements for everything.
+
+| What | Hours | PR |
+|---|---|---|
+| "My communities" lists and unseen count started from every live post in the country | about 100 | #2199 |
+| ChitChat feed read the whole table to find one pinned alert | 75 | #2200 |
+| Chat list read every message of every chat to show the last one (D6, server side) | 63 | #2203 |
+| Expected replies looked up every one ever expected of the member (part of D7) | 23 | #2204 |
+| Posts that reach an area: the index lacked a column | 22 | #2207 |
+| National volunteering list had no index to use (D15) | 18 | #2201 |
+| Search index sent 31,000 ids every two minutes (D3) | 7 | #2202 |
+| Routing server read each post's stored travel times again every minute | unknown, prepared | #2205 |
+| Spatial service read 16,819 stored grids in London for 29 that count | none, but most of a processor | #2206 |
+
+Open after this:
+
+- **The second database (db2) is nearly all batch work, and the statement report misses it.** The batch uses
+  prepared statements for everything. From 19 to 30 December they took 2,071 hours there, against 12.5 in the
+  report, and MySQL used 5.6 processors on average. In half a minute of samples on 30 December at 04:45, two
+  statements were 92% of what was running: `messages_groups` joined to `messages` for one community, by arrival.
+- **Pages left open and unused (D6).** Over four minutes of the evening of 28 December, 261 of 624 open pages
+  made only their regular calls. Those were 48% of the requests from pages and 39% of all the API's time, three
+  quarters of it the count of unseen posts. The logs cannot tell a hidden tab from one that somebody is reading.
+- **The unseen count is remembered for 30 seconds and asked for every 60**, so a page's own next call never
+  finds it. Remembering it for 90 would halve the work, and a new post would show in the count up to a minute later.
+- The author's distance check in the nearby count is 15% quicker if it first looks for the setting's name in the
+  text: 47 to 40 ms, median of 36 runs each. That is about 1% of db3.
+- An index on `users_related (notified, user1, user2)` would save about 40% of the related-members counts, which
+  take 15 hours.
+
+Tried, and not worth doing:
+
+- Keeping each member's summary in memory (D7): only 16% of requests are for a member asked for in the last
+  minute, and 33% in the last five (11,867 requests in 20 minutes).
+- Filtering a member's own posts before working out their outcomes: 330 rows read and not 341.
+- Starting the volunteers' unread chat count from the last message they saw: no difference. It had looked ten
+  times quicker, because the old query ran first and left the data in memory. When comparing two queries on
+  production, swap which goes first.
 
 ## What exists today
 

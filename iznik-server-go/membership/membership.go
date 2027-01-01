@@ -15,6 +15,7 @@ import (
 	"github.com/freegle/iznik-server-go/lockdown"
 	"github.com/freegle/iznik-server-go/log"
 	"github.com/freegle/iznik-server-go/message"
+	"github.com/freegle/iznik-server-go/modconfig"
 	"github.com/freegle/iznik-server-go/modmessaging"
 	"github.com/freegle/iznik-server-go/reachqueue"
 	"github.com/freegle/iznik-server-go/rippling"
@@ -52,6 +53,34 @@ func getRoleForGroup(myid uint64, groupid uint64) string {
 	db.Table("memberships").Select("role").Where("userid = ? AND groupid = ? AND collection = ?",
 		myid, groupid, utils.COLLECTION_APPROVED).Scan(&role)
 	return role
+}
+
+// roleRank orders the roles on a community, for mayActOnMember.
+func roleRank(role string) int {
+	switch role {
+	case utils.ROLE_OWNER:
+		return 2
+	case utils.ROLE_MODERATOR:
+		return 1
+	}
+	return 0
+}
+
+// msgOnlyOwnerActsOnOwner is the refusal when a Moderator tries to change, remove or ban an Owner.
+const msgOnlyOwnerActsOnOwner = "Only an owner of this community, or Support, can change, remove or ban an owner."
+
+// mayActOnMember reports whether myid may change the role of targetid on this community, remove them
+// or ban them: yes for themselves, otherwise when their own role there is at least the target's. So a
+// Moderator may act on members and other Moderators, and only an Owner, Support or Admin on an Owner.
+func mayActOnMember(myid, targetid, groupid uint64) bool {
+	if targetid == myid {
+		return true
+	}
+
+	var targetRole string
+	database.DBConn.Table("memberships").Select("role").Where("userid = ? AND groupid = ?", targetid, groupid).Scan(&targetRole)
+
+	return roleRank(getRoleForGroup(myid, groupid)) >= roleRank(targetRole)
 }
 
 // isModOfGroup checks if the caller is a Moderator or Owner of the given group,
@@ -149,6 +178,13 @@ func PostMemberships(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
 	}
 
+	switch req.Action {
+	case "Reject", "Delete Approved Member", "Ban":
+		if !mayActOnMember(myid, req.Userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
+	}
+
 	db := database.DBConn
 
 	// A hold on a membership is an exclusive claim, and was advisory only: ModTools
@@ -212,6 +248,13 @@ func PostMemberships(c *fiber.Ctx) error {
 		// messages for them, with a notice saying why; this is the guard behind that.
 		if !modmessaging.MayContact(db, myid, req.Userid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "This member didn't choose this community, so they can't be contacted")
+		}
+
+		// A moderator mails people who have something to do with their community: a member in
+		// any state, a former member, someone banned, someone who chatted with its volunteers or
+		// someone with a post on it. Support and Admin may mail anyone.
+		if !auth.IsAdminOrSupport(myid) && !hasTieToGroup(db, req.Userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, "We can't find any link between this person and your community, so you can't send them this message.")
 		}
 
 		subject := ""
@@ -281,6 +324,8 @@ func PostMemberships(c *fiber.Ctx) error {
 			req.Userid, req.Groupid, utils.COLLECTION_PENDING, utils.COLLECTION_APPROVED).Delete(nil); result.Error != nil {
 			stdlog.Printf("Failed to reject membership user %d group %d: %v", req.Userid, req.Groupid, result.Error)
 		}
+		// A moderator removed from their last community is no longer a moderator.
+		user.SyncSystemRole(db, req.Userid)
 
 		// Queue rejection notification if stdmsg content provided.
 		subject := ""
@@ -318,6 +363,7 @@ func PostMemberships(c *fiber.Ctx) error {
 			Delete(nil); result.Error != nil {
 			stdlog.Printf("Failed to delete membership for ban user %d group %d: %v", req.Userid, req.Groupid, result.Error)
 		}
+		user.SyncSystemRole(db, req.Userid)
 		// Converted together with its
 		// identical twin in DeleteMemberships (d788d299a578): a half-converted
 		// pair renumbers the survivor's site ID, so gate (h) refuses the split
@@ -966,7 +1012,8 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		modGroupIDs = user.GetActiveModGroupIDs(myid)
 	}
 
-	if len(modGroupIDs) == 0 {
+	// Support and Admin see every pair that waits for a decision, whatever they moderate (below).
+	if len(modGroupIDs) == 0 && !auth.IsAdminOrSupport(myid) {
 		return c.JSON(make([]fiber.Map, 0))
 	}
 
@@ -979,6 +1026,11 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		// Why the pair was linked, for the moderator to read on the card. NULL for rows
 		// written by the browser-session detector, which the frontend words for itself.
 		Reason *string `gorm:"column:reason"`
+		// A merge offer that one account said yes to, and that waits for a volunteer because the other
+		// can't be emailed (merge.decideOffer). 0 when there is none.
+		Offer    uint64 `gorm:"column:offer"`
+		Saidyes  uint64 `gorm:"column:saidyes"`
+		Keepuser uint64 `gorm:"column:keepuser"`
 	}
 
 	var rows []relatedRow
@@ -1013,6 +1065,33 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		Limit(limit).
 		Scan(&rows)
 
+	// The pairs that wait for a decision go first, because an email has sent somebody to look for them.
+	// They are listed to anybody who may merge the two accounts. merges has no index on the accounts, but
+	// few offers wait, so this is one pass over a small table.
+	waitingQuery := db.Table("merges mo").
+		Select("ur.id, ur.user1, ur.user2, ur.reason, mo.id AS offer, COALESCE(mo.agreedby, 0) AS saidyes, COALESCE(mo.keepuser, 0) AS keepuser").
+		Joins("INNER JOIN users_related ur ON ur.user1 = LEAST(mo.user1, mo.user2) AND ur.user2 = GREATEST(mo.user1, mo.user2) AND ur.notified = 0").
+		Joins("INNER JOIN users u1 ON u1.id = ur.user1 AND u1.deleted IS NULL").
+		Joins("INNER JOIN users u2 ON u2.id = ur.user2 AND u2.deleted IS NULL").
+		Where("mo.referred IS NOT NULL AND mo.accepted IS NULL AND mo.rejected IS NULL").
+		Where(mergeable).
+		Where(mayMerge, mayMergeArgs...)
+	if groupid > 0 {
+		waitingQuery = waitingQuery.Where("EXISTS (SELECT 1 FROM memberships WHERE groupid = ? AND userid IN (ur.user1, ur.user2))", groupid)
+	}
+	var waiting []relatedRow
+	waitingQuery.Order("mo.id DESC").Scan(&waiting)
+
+	seen := make(map[uint64]bool)
+	all := make([]relatedRow, 0, len(waiting)+len(rows))
+	for _, r := range append(waiting, rows...) {
+		if !seen[r.ID] {
+			seen[r.ID] = true
+			all = append(all, r)
+		}
+	}
+	rows = all
+
 	if len(rows) == 0 {
 		return c.JSON(make([]fiber.Map, 0))
 	}
@@ -1044,20 +1123,40 @@ func getRelatedMembers(c *fiber.Ctx, myid uint64, groupid uint64, limit int) err
 		}
 	}
 
+	// An owner's account may only be merged by an owner of their community, Support or Admin, so the
+	// list says which pairs this volunteer cannot ask about, and why.
+	ownersOutOfReach := make(map[uint64]bool)
+	for _, id := range user.OwnersOutOfReach(myid, uidList) {
+		ownersOutOfReach[id] = true
+	}
+
 	result := make([]fiber.Map, 0, len(rows))
 	for _, r := range rows {
-		if !hasLogins[r.User1] || !hasLogins[r.User2] {
-			// Auto-mark as notified since these are not actionable.
+		if r.Offer == 0 && (!hasLogins[r.User1] || !hasLogins[r.User2]) {
+			// Auto-mark as notified since these are not actionable. A pair that waits for a decision is.
 			db.Table("users_related").Where("id = ?", r.ID).Update("notified", gorm.Expr("1"))
 			continue
 		}
 
-		result = append(result, fiber.Map{
+		pair := fiber.Map{
 			"id":     r.ID,
 			"user1":  r.User1,
 			"user2":  r.User2,
 			"reason": r.Reason,
-		})
+		}
+		if r.Offer > 0 {
+			// Whether this volunteer may combine them, or only keep them separate. Few offers wait.
+			mayCombine, why := user.MayStartMerge(myid, r.User1, r.User2)
+			offer := fiber.Map{"id": r.Offer, "saidyes": r.Saidyes, "keep": r.Keepuser, "maycombine": mayCombine}
+			if !mayCombine {
+				offer["whynot"] = why
+			}
+			pair["offer"] = offer
+		} else if ownersOutOfReach[r.User1] || ownersOutOfReach[r.User2] {
+			pair["mayask"] = false
+			pair["whynot"] = user.MsgOnlyOwnersMergeOwners
+		}
+		result = append(result, pair)
 	}
 
 	return c.JSON(result)
@@ -1513,16 +1612,8 @@ func putMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) error {
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Check the group exists.
@@ -1778,6 +1869,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
@@ -1806,6 +1900,9 @@ func DeleteMemberships(c *fiber.Ctx) error {
 	if userid != myid {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this group")
+		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
 		}
 		if lockdown.GateMod(c, myid) {
 			return nil
@@ -1853,16 +1950,8 @@ func deleteMembershipsPartner(c *fiber.Ctx, db *gorm.DB, partnerKey string) erro
 	tnuseridStr := c.Query("tnuserid", "0")
 	tnuserid, _ := strconv.ParseUint(tnuseridStr, 10, 64)
 
-	// Validate email domain matches partner domain.
-	if email != "" && domain != "" {
-		parts := strings.SplitN(email, "@", 2)
-		if len(parts) == 2 && !strings.EqualFold(parts[1], domain) {
-			return fiber.NewError(fiber.StatusForbidden, "Email domain does not match partner domain")
-		}
-	}
-
-	if user.NeedsTNId(domain, tnuserid, email) {
-		return fiber.NewError(fiber.StatusBadRequest, "tnuserid is required")
+	if err := user.PartnerMayActFor(domain, tnuserid, email); err != nil {
+		return err
 	}
 
 	// Find the user - dealing with any divergence first, same as the add path,
@@ -1911,6 +2000,24 @@ type PatchMembershipsRequest struct {
 	OurPostingStatus    *string          `json:"ourPostingStatus"`
 }
 
+// requestedConfigID is the config a PATCH /memberships asks for, at the top level or inside
+// settings, or 0.
+func requestedConfigID(req PatchMembershipsRequest) uint64 {
+	if req.Configid != nil {
+		return *req.Configid
+	}
+	if req.Settings != nil {
+		var settingsMap map[string]json.RawMessage
+		if json.Unmarshal(*req.Settings, &settingsMap) == nil {
+			var cid uint64
+			if raw, ok := settingsMap["configid"]; ok && json.Unmarshal(raw, &cid) == nil {
+				return cid
+			}
+		}
+	}
+	return 0
+}
+
 // PatchMemberships handles PATCH /memberships - update membership settings.
 // Users can update their own settings. Moderators can update ourPostingStatus
 // and emailfrequency for members of groups they moderate (stdmsg side effects).
@@ -1955,6 +2062,14 @@ func PatchMemberships(c *fiber.Ctx) error {
 		userid, req.Groupid, utils.COLLECTION_APPROVED).Count(&membershipExists)
 	if membershipExists == 0 {
 		return fiber.NewError(fiber.StatusNotFound, "Not a member of this group")
+	}
+
+	// A config the caller cannot see is refused before anything is written. It can come at the
+	// top level or inside settings, as ModSettingsGroup.vue sends it.
+	if cid := requestedConfigID(req); cid > 0 && isModOfGroup(myid, req.Groupid) {
+		if exists, visible := modconfig.CanSeeConfigID(myid, cid); exists && !visible {
+			return fiber.NewError(fiber.StatusForbidden, "You can't use that config")
+		}
 	}
 
 	// Update whichever settings were provided.
@@ -2013,11 +2128,14 @@ func PatchMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Only moderators can change the config")
 		}
-		// Verify the config exists.
-		var configID uint64
-		db.Table("mod_configs").Select("id").Where("id = ?", *req.Configid).Scan(&configID)
-		if configID == 0 {
+		// The config must exist, and the caller must already be able to see it: choosing it
+		// would otherwise let them see and change another team's config.
+		exists, visible := modconfig.CanSeeConfigID(myid, *req.Configid)
+		if !exists {
 			return fiber.NewError(fiber.StatusNotFound, "Config not found")
+		}
+		if !visible {
+			return fiber.NewError(fiber.StatusForbidden, "You can't use that config")
 		}
 		db.Table("memberships").Where("userid = ? AND groupid = ?", userid, req.Groupid).
 			Update("configid", *req.Configid)
@@ -2049,12 +2167,15 @@ func PatchMemberships(c *fiber.Ctx) error {
 		if !isModOfGroup(myid, req.Groupid) {
 			return fiber.NewError(fiber.StatusForbidden, "Only moderators can change roles")
 		}
+		if !mayActOnMember(myid, userid, req.Groupid) {
+			return fiber.NewError(fiber.StatusForbidden, msgOnlyOwnerActsOnOwner)
+		}
 		if lockdown.GateMod(c, myid) {
 			return nil
 		}
 
-		// Only owners (or admin/support) can promote to Moderator or Owner.
-		// Moderators can only demote to Member.
+		// Only owners (or admin/support) can promote to Moderator or Owner. A Moderator can
+		// demote a Moderator to Member, and nobody but an Owner can touch an Owner (above).
 		callerRole := getRoleForGroup(myid, req.Groupid)
 		if targetRole == utils.ROLE_MODERATOR || targetRole == utils.ROLE_OWNER {
 			if callerRole != utils.ROLE_OWNER {
@@ -2104,4 +2225,25 @@ func PatchMemberships(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+}
+
+// hasTieToGroup reports whether the user has, or had, anything to do with the group: a
+// membership in any state, a past one, a ban, a chat with its volunteers or a post on it.
+func hasTieToGroup(db *gorm.DB, userid uint64, groupid uint64) bool {
+	checks := []*gorm.DB{
+		db.Table("memberships").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("memberships_history").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("users_banned").Where("userid = ? AND groupid = ?", userid, groupid),
+		db.Table("chat_rooms").Where("user1 = ? AND groupid = ? AND chattype = ?", userid, groupid, utils.CHAT_TYPE_USER2MOD),
+		db.Table("messages").Joins("INNER JOIN messages_groups ON messages_groups.msgid = messages.id").
+			Where("messages.fromuser = ? AND messages_groups.groupid = ?", userid, groupid),
+	}
+	for _, q := range checks {
+		var n int64
+		q.Limit(1).Count(&n)
+		if n > 0 {
+			return true
+		}
+	}
+	return false
 }

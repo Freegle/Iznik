@@ -227,7 +227,7 @@ func TestInventNameForBlankUser(t *testing.T) {
 			db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&targetID)
 			require.NotZero(t, targetID)
 
-			// Add an email — local part should become the display name.
+			// Add an email. The made-up name must not come from it.
 			db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", targetID, localPart+"@example.com")
 
 			// Create a viewing user.
@@ -242,12 +242,19 @@ func TestInventNameForBlankUser(t *testing.T) {
 			var u user2.User
 			err = json.NewDecoder(resp.Body).Decode(&u)
 			assert.NoError(t, err)
-			assert.Equal(t, localPart, u.Displayname, "Display name should be email local part, not 'A freegler'")
+			assert.NotEqual(t, "A freegler", u.Displayname)
+			assert.NotEmpty(t, u.Displayname)
+			assert.NotContains(t, u.Displayname, localPart, "a made-up name must not come from the email address")
+			assert.Regexp(t, "^[A-Z][a-z]+$", u.Displayname, "it is written like a name")
 
-			// Verify the invented name was stored in the DB.
-			var storedFullname string
-			db.Raw("SELECT fullname FROM users WHERE id = ?", targetID).Scan(&storedFullname)
-			assert.Equal(t, localPart, storedFullname)
+			// Verify the invented name was stored in the DB and marked as made up.
+			var stored struct {
+				Fullname     string
+				Inventedname int
+			}
+			db.Raw("SELECT fullname, inventedname FROM users WHERE id = ?", targetID).Scan(&stored)
+			assert.Equal(t, u.Displayname, stored.Fullname)
+			assert.Equal(t, 1, stored.Inventedname)
 		})
 	}
 }
@@ -274,7 +281,7 @@ func TestInventNamePersistsBadStoredNames(t *testing.T) {
 			db.Raw("SELECT id FROM users ORDER BY id DESC LIMIT 1").Scan(&targetID)
 			require.NotZero(t, targetID)
 
-			// Give the user a clean email whose local part will be used as the invented name.
+			// Give the user a clean email. The made-up name must not come from it.
 			cleanLocal := fmt.Sprintf("cleanlocal%d", time.Now().UnixNano()%100000000)
 			db.Exec("INSERT INTO users_emails (userid, email, preferred) VALUES (?, ?, 1)", targetID, cleanLocal+"@example.com")
 
@@ -291,7 +298,7 @@ func TestInventNamePersistsBadStoredNames(t *testing.T) {
 			assert.NoError(t, err)
 			assert.NotEqual(t, tc.fullname, u.Displayname, "displayname must not be the bad stored value")
 			assert.NotEqual(t, "A freegler", u.Displayname, "displayname must not be 'A freegler'")
-			assert.Equal(t, cleanLocal, u.Displayname, "displayname should be invented from email local part")
+			assert.NotContains(t, u.Displayname, cleanLocal, "a made-up name must not come from the email address")
 
 			// The bad fullname must be overwritten in the DB so subsequent reads don't repeat the cycle.
 			var storedFullname string
@@ -584,10 +591,42 @@ func TestPostUserRatingReviewed(t *testing.T) {
 	assert.False(t, reviewRequired)
 }
 
-func TestPostUserAddEmail(t *testing.T) {
+func TestPostUserAddEmailNewAddressRefusedForMember(t *testing.T) {
 	db := database.DBConn
 	prefix := uniquePrefix("addemail")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	// A new address, and one on no account: a member adds those from Settings, which checks them.
+	orphanEmail := prefix + "_orphan@test.com"
+	db.Exec("INSERT INTO users_emails (userid, email) VALUES (NULL, ?)", orphanEmail)
+
+	for _, newEmail := range []string{prefix + "_new@test.com", orphanEmail} {
+		payload := map[string]interface{}{
+			"action": "AddEmail",
+			"id":     userID,
+			"email":  newEmail,
+		}
+		s, _ := json.Marshal(payload)
+		request := httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
+		request.Header.Set("Content-Type", "application/json")
+		resp, _ := getApp().Test(request)
+		assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
+
+		var response map[string]interface{}
+		json.NewDecoder(resp.Body).Decode(&response)
+		assert.Equal(t, float64(5), response["ret"])
+
+		var count int64
+		db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ? AND email = ?", userID, newEmail).Scan(&count)
+		assert.Equal(t, int64(0), count)
+	}
+}
+
+func TestPostUserAddEmailSupportAddsANewAddress(t *testing.T) {
+	db := database.DBConn
+	prefix := uniquePrefix("addemailsup")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, userID)
 
 	newEmail := prefix + "_new@test.com"
@@ -602,14 +641,17 @@ func TestPostUserAddEmail(t *testing.T) {
 	resp, _ := getApp().Test(request)
 	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
 
-	var response map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&response)
-	assert.Equal(t, float64(0), response["ret"])
-
-	// Verify email is in DB.
 	var count int64
 	db.Raw("SELECT COUNT(*) FROM users_emails WHERE userid = ? AND email = ?", userID, newEmail).Scan(&count)
 	assert.Equal(t, int64(1), count)
+
+	// Not a TrashNothing address, though, even for Support.
+	payload["email"] = prefix + "@user.trashnothing.com"
+	s, _ = json.Marshal(payload)
+	request = httptest.NewRequest("POST", "/api/user?jwt="+token, bytes.NewBuffer(s))
+	request.Header.Set("Content-Type", "application/json")
+	resp, _ = getApp().Test(request)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 }
 
 func TestPostUserAddEmailLinksDonations(t *testing.T) {
@@ -619,7 +661,7 @@ func TestPostUserAddEmailLinksDonations(t *testing.T) {
 	// claims it. Donations already linked to another account must not move.
 	db := database.DBConn
 	prefix := uniquePrefix("addemaildon")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	otherID := CreateTestUser(t, prefix+"_other", utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
@@ -662,7 +704,7 @@ func TestPostUserAddEmailAlreadyUsed(t *testing.T) {
 	existingEmail := prefix + "_existing@test.com"
 	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?)", user2ID, existingEmail)
 
-	// Try to add same email to user1 - should fail with ret=3.
+	// A member cannot add an address at all here, theirs or another's.
 	payload := map[string]interface{}{
 		"action": "AddEmail",
 		"id":     user1ID,
@@ -672,11 +714,11 @@ func TestPostUserAddEmailAlreadyUsed(t *testing.T) {
 	request := httptest.NewRequest("POST", "/api/user?jwt="+token1, bytes.NewBuffer(s))
 	request.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(request)
-	assert.Equal(t, fiber.StatusConflict, resp.StatusCode)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 
 	var response map[string]interface{}
 	json.NewDecoder(resp.Body).Decode(&response)
-	assert.Equal(t, float64(3), response["ret"])
+	assert.Equal(t, float64(5), response["ret"])
 }
 
 func TestPostUserRemoveEmail(t *testing.T) {
@@ -904,7 +946,7 @@ func TestPostUserAddEmailOrphanedRow(t *testing.T) {
 	// If an orphaned email row exists (userid IS NULL), adding should succeed by updating it.
 	db := database.DBConn
 	prefix := uniquePrefix("emailorphan")
-	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_SUPPORT)
 	_, token := CreateTestSession(t, userID)
 
 	orphanEmail := prefix + "_orphan@test.com"
@@ -2742,10 +2784,9 @@ func TestPostUserMergeByModeratorCannotTakeOverHigherSystemRole(t *testing.T) {
 	}
 }
 
-func TestPostUserMergeByModeratorMayMergeTheirOwnAccountWithAMember(t *testing.T) {
-	// A moderator may merge their own account with another account they moderate, for example a
-	// second account of their own. Neither account holds a higher system role than the moderator,
-	// so nobody gains a role.
+func TestPostUserMergeByModeratorMayNotMergeTheirOwnAccountWithAMember(t *testing.T) {
+	// A moderator joins a second account of their own by adding its address in Settings, or with a
+	// merge offer, not by merging it here.
 	prefix := uniquePrefix("mergemodself")
 	db := database.DBConn
 
@@ -2757,18 +2798,15 @@ func TestPostUserMergeByModeratorMayMergeTheirOwnAccountWithAMember(t *testing.T
 	memberID := CreateTestUser(t, prefix+"_member", utils.SYSTEMROLE_USER)
 	CreateTestMembership(t, memberID, groupID, utils.ROLE_MEMBER)
 
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, memberID, modID))
+	assert.Equal(t, fiber.StatusForbidden, postMergeAs(t, modToken, memberID, modID))
 
 	var cnt int64
 	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", memberID).Scan(&cnt)
-	assert.Equal(t, int64(0), cnt, "the member account is merged into the moderator's")
-
-	var role string
-	db.Raw("SELECT systemrole FROM users WHERE id = ?", modID).Scan(&role)
-	assert.Equal(t, utils.SYSTEMROLE_MODERATOR, role, "the moderator's system role is unchanged")
+	assert.Equal(t, int64(1), cnt, "the member account is left alone")
 }
 
 func TestPostUserMergeByModeratorMayMergeTwoModeratorAccounts(t *testing.T) {
+	// Two Moderator accounts on the caller's community, where the caller is a Moderator too.
 	prefix := uniquePrefix("mergemodmod")
 	db := database.DBConn
 
@@ -2779,8 +2817,10 @@ func TestPostUserMergeByModeratorMayMergeTwoModeratorAccounts(t *testing.T) {
 
 	otherModID := CreateTestUser(t, prefix+"_mod2", utils.SYSTEMROLE_MODERATOR)
 	CreateTestMembership(t, otherModID, groupID, utils.ROLE_MODERATOR)
+	thirdModID := CreateTestUser(t, prefix+"_mod3", utils.SYSTEMROLE_MODERATOR)
+	CreateTestMembership(t, thirdModID, groupID, utils.ROLE_MODERATOR)
 
-	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, otherModID, modID))
+	assert.Equal(t, fiber.StatusOK, postMergeAs(t, modToken, otherModID, thirdModID))
 
 	var cnt int64
 	db.Raw("SELECT COUNT(*) FROM users WHERE id = ?", otherModID).Scan(&cnt)

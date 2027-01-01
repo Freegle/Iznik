@@ -241,15 +241,35 @@ func keepShownInside(msgs []MessageSummary, area shownArea) []MessageSummary {
 	return kept
 }
 
+// anonymousBoundsMax is the most posts an area answers with for somebody who is not signed in when
+// every place in boundsSlots is taken.
+const anonymousBoundsMax = 10000
+
+// boundsSlots is for reading a whole area for somebody who is not signed in. A view of London holds
+// about 40,000 posts and takes a second or two, so only a few are read at once.
+var boundsSlots = utils.NewSlots(4, time.Second)
+
+// anonymousWant is how many posts to read for somebody who is not signed in, newest first: the limit
+// they asked for, or 0 for the whole area. Call done once the answer is built.
+func anonymousWant(limit uint64) (want uint64, done func()) {
+	if limit > 0 && limit <= anonymousBoundsMax {
+		return limit, func() {}
+	}
+	if release, ok := boundsSlots.Take(); ok {
+		return 0, release
+	}
+	return anonymousBoundsMax, func() {}
+}
+
 func Bounds(c *fiber.Ctx) error {
 	db := database.DBConn
 
 	myid := user.WhoAmI(c)
 
-	swlat, _ := strconv.ParseFloat(c.Query("swlat"), 32)
-	swlng, _ := strconv.ParseFloat(c.Query("swlng"), 32)
-	nelat, _ := strconv.ParseFloat(c.Query("nelat"), 32)
-	nelng, _ := strconv.ParseFloat(c.Query("nelng"), 32)
+	swlat, _ := utils.ParseFiniteFloat(c.Query("swlat"), 32)
+	swlng, _ := utils.ParseFiniteFloat(c.Query("swlng"), 32)
+	nelat, _ := utils.ParseFiniteFloat(c.Query("nelat"), 32)
+	nelng, _ := utils.ParseFiniteFloat(c.Query("nelng"), 32)
 	limit := c.Query("limit", "")
 	limit64, _ := strconv.ParseUint(limit, 10, 64)
 
@@ -282,33 +302,71 @@ func Bounds(c *fiber.Ctx) error {
 	// this exact site was already flagged for spatial review once before
 	// (see the site history this replaces). Left for a properly tested
 	// re-conversion attempt rather than guessed at under a merge.
-	db.Raw(""+
-		"SELECT ST_Y(point) AS lat, "+
-		"ST_X(point) AS lng, "+
-		"messages_spatial.msgid AS id, "+
-		"messages_spatial.successful, "+
-		"messages_spatial.promised, "+
-		"messages_spatial.groupid, "+
-		"messages_spatial.msgtype AS type, "+
-		"messages_spatial.arrival, "+
-		"messages.fromuser "+
-		"FROM messages_spatial "+
-		"INNER JOIN messages ON messages.id = messages_spatial.msgid "+
-		// The groups join no longer filters on visibility, but is kept so that a post whose
-		// group has been deleted doesn't show up.
-		"INNER JOIN `groups` ON groups.id = messages_spatial.groupid "+
-		"WHERE ST_Contains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), point) "+
-		// A post is not live until its reach exists - see rippling.ReachPendingFilter.
-		// It exempts the viewer's own posts, as does the own-posts arm below.
-		"AND "+rippling.ReachPendingFilter("messages_spatial.msgid", myid),
-		swlng, swlat,
-		swlng, nelat,
-		nelng, nelat,
-		nelng, swlat,
-		swlng, swlat,
-		utils.SRID,
-	).Scan(&msgs)
-	msgs = keepShownInside(msgs, area)
+	//
+	// Somebody who is not signed in has nothing unseen and no posts of their own, so an answer with a
+	// limit is simply the newest posts, and only that many are read, with room for the ones
+	// keepShownInside drops. In the rare case that room was not enough, the area is read again in
+	// full, so the answer is the same either way.
+	want := uint64(0)
+	if myid == 0 {
+		var done func()
+		want, done = anonymousWant(limit64)
+		defer done()
+	}
+	// rows is how many to read, newest first; 0 reads them all, still newest first when want is set,
+	// because the answer is then cut to the newest want.
+	readSpatial := func(rows uint64) []MessageSummary {
+		found := []MessageSummary{}
+		order := ""
+		if want > 0 {
+			order = " ORDER BY messages_spatial.arrival DESC, messages_spatial.msgid DESC"
+		}
+		if rows > 0 {
+			order += " LIMIT " + strconv.FormatUint(rows, 10)
+		}
+		// keep-raw: the existing spatial query, only moved into this function; see the note above.
+		db.Raw(""+
+			"SELECT ST_Y(point) AS lat, "+
+			"ST_X(point) AS lng, "+
+			"messages_spatial.msgid AS id, "+
+			"messages_spatial.successful, "+
+			"messages_spatial.promised, "+
+			"messages_spatial.groupid, "+
+			"messages_spatial.msgtype AS type, "+
+			"messages_spatial.arrival, "+
+			"messages.fromuser "+
+			"FROM messages_spatial "+
+			"INNER JOIN messages ON messages.id = messages_spatial.msgid "+
+			// The groups join no longer filters on visibility, but is kept so that a post whose
+			// group has been deleted doesn't show up.
+			"INNER JOIN `groups` ON groups.id = messages_spatial.groupid "+
+			"WHERE ST_Contains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), point) "+
+			// A post is not live until its reach exists - see rippling.ReachPendingFilter.
+			// It exempts the viewer's own posts, as does the own-posts arm below.
+			"AND "+rippling.ReachPendingFilter("messages_spatial.msgid", myid)+order,
+			swlng, swlat,
+			swlng, nelat,
+			nelng, nelat,
+			nelng, swlat,
+			swlng, swlat,
+			utils.SRID,
+		).Scan(&found)
+		return found
+	}
+	if want > 0 {
+		read := want + want/2 + 100
+		found := readSpatial(read)
+		msgs = keepShownInside(found, area)
+		if uint64(len(found)) == read && uint64(len(msgs)) < want {
+			msgs = keepShownInside(readSpatial(0), area)
+		}
+		if uint64(len(msgs)) > want {
+			// Already newest first, which is the order the sort below keeps for them.
+			msgs = msgs[:want]
+		}
+	} else {
+		msgs = keepShownInside(readSpatial(0), area)
+	}
 
 	// unseen used to come from a LEFT JOIN against messages_likes on every matched
 	// messages_spatial row. For a viewport-scale polygon that's a handful of rows and is cheap,

@@ -347,6 +347,50 @@ class UserModelTest extends TestCase
         $this->assertEquals('Alice', $user->display_name);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('storedNamesThatHoldAnAddress')]
+    public function test_display_name_never_shows_an_address(string $stored, string $shown): void
+    {
+        $user = User::create(['fullname' => $stored, 'added' => now()]);
+
+        $this->assertEquals($shown, $user->display_name);
+    }
+
+    public static function storedNamesThatHoldAnAddress(): array
+    {
+        return [
+            'an address' => ['robin@example.com', 'robin'],
+            'a TrashNothing address' => ['alice-g298@user.trashnothing.com', 'alice'],
+            'nothing before the @' => ['@example.com', 'Freegle User'],
+            'an ordinary name' => ['Robin O\'Neil', 'Robin O\'Neil'],
+        ];
+    }
+
+    public function test_name_without_address_copes_with_no_name(): void
+    {
+        $this->assertSame('', User::nameWithoutAddress(null));
+        $this->assertSame('', User::nameWithoutAddress('@example.com'));
+        $this->assertSame('robin', User::nameWithoutAddress(' robin@example.com'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('senderNames')]
+    public function test_name_from_mail_sender(?string $fromName, string $address, ?string $expected): void
+    {
+        $this->assertSame($expected, User::nameFromMailSender($fromName, $address));
+    }
+
+    public static function senderNames(): array
+    {
+        return [
+            'an ordinary name' => ['Robin Example', 'robin@example.com', 'Robin Example'],
+            'no name' => [null, 'robin@example.com', null],
+            'an address from another provider' => ['robin@example.org', 'robin@example.com', null],
+            'a phone number' => ['07700 900123', 'robin@example.com', null],
+            'an international phone number' => ['+44 (0)7700-900123', 'robin@example.com', null],
+            'a name with a number in it' => ['Robin 2', 'robin@example.com', 'Robin 2'],
+            'a TrashNothing member keeps their name' => ['07700900123', 'robin-g12@user.trashnothing.com', '07700900123'],
+        ];
+    }
+
     public function test_display_name_kept_for_official_freegle_address(): void
     {
         // Freegle's own mailboxes are ordinary users, and "Freegle Support" is

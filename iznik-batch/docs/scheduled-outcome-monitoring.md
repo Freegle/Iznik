@@ -253,7 +253,7 @@ would false-alarm constantly:
   `donations:update-ads-target`, `microvolunteering:score`.
 - **Backlog-cleared / sparse maintenance** (legitimately a no-op once caught up):
   `users:remap-locations`, `users:fix-tn-names`, `messages:remap-subjects`,
-  `locations:fix-skewed`, `locations:sync-pgsql`, `messages:update-visualise`,
+  `locations:fix-skewed`, `locations:sync-pgsql`,
   `jobs:generate-illustrations`, `messages:generate-illustrations`,
   `groups:check-boundaries` (read-only validation), `donations:update-giftaid`,
   `deploy:record-commit` (`config` has no timestamp column),

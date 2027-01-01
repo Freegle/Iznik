@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - .env.example
@@ -37,9 +37,9 @@ These are load-bearing. A failure here is visible to members within minutes.
 | **Netlify** | Hosts and deploys the two frontends (ilovefreegle.org, modtools.org) | The websites go down; the API and mail keep running |
 | **Our own servers** | Database cluster, API, batch, mail, spatial, routing | See [../../ops/production.md](../../ops/production.md) |
 | **Google OAuth** | "Sign in with Google", the most used sign-in route | Those members cannot sign in; email/password still works |
-| **Facebook and Apple sign-in** | The other two social sign-in routes (`LoginModal.vue`) | As above, per provider. When `APPLE_CLIENT_IDS` or `FACEBOOK_APP_ID` is set, the API refuses a token issued to another app |
+| **Facebook and Apple sign-in** | The other two social sign-in routes (`LoginModal.vue`) | As above, per provider. The API accepts only a token issued to one of our own apps, whose ids are in `session/social_auth.go`; `APPLE_CLIENT_IDS` and `FACEBOOK_APP_ID` replace them |
 | **Stripe** | Card donations | Donations stop; ads stay on ([donations-and-gift-aid.md](donations-and-gift-aid.md)) |
-| **PayPal** | The other donation route | As above |
+| **PayPal** | The other donation route | As above. With `PAYPAL_RECEIVER_EMAIL` set to Freegle's PayPal address, the API ignores a notification about a payment to any other account |
 | **Microsoft Azure Blob Storage** | Holds the photos V1 archived (rows with `archived = 1`) until they are copied into our object store, and serves the ones not yet copied through `images.ilovefreegle.org/archive` ([runbook](../../ops/runbooks/azure-archive-migration.md)) | Old photos not yet copied stop showing; nothing else is affected. The copy pauses itself, because it can no longer read Azure's figures |
 | **Google Cloud Storage** | Where the nightly database backup is streamed (`gs://freegle_backup_uk`), and where the Yesterday system reads it back from | Nothing breaks that day, but there is no backup and no Yesterday environment until it returns. Worth noticing quickly, because the Yesterday restore is also the only thing that proves a backup is restorable |
 

@@ -590,8 +590,9 @@ class EventsDigestCommandTest extends TestCase
         Mail::assertNothingSent();
     }
 
-    public function test_event_with_image_populates_image_url(): void
+    public function test_address_in_image_settings_is_not_used(): void
     {
+        // The photo shown is always the one moderators saw, never an address kept in its settings.
         Mail::fake();
 
         $group  = $this->createTestGroup();
@@ -599,12 +600,13 @@ class EventsDigestCommandTest extends TestCase
         $this->createMembership($member, $group, ['eventsallowed' => 1, 'emailfrequency' => 24]);
 
         $eventId = $this->createEvent($group->id, 'Photo Event');
-        $this->addEventImage($eventId, 'https://example.com/photo.jpg');
+        $imageId = $this->addEventImage($eventId, 'https://example.com/photo.jpg');
 
         $this->artisan('mail:events-digest')->assertExitCode(0);
 
-        Mail::assertSent(EventsDigestMail::class, function (EventsDigestMail $mail) {
-            return $mail->events[0]['imageUrl'] === 'https://example.com/photo.jpg';
+        $expected = config('freegle.images.domain') . "/tcimg_{$imageId}.jpg";
+        Mail::assertSent(EventsDigestMail::class, function (EventsDigestMail $mail) use ($expected) {
+            return $mail->events[0]['imageUrl'] === $expected;
         });
     }
 
@@ -774,13 +776,14 @@ class EventsDigestCommandTest extends TestCase
         $this->createMembership($member, $group, ['eventsallowed' => 1, 'emailfrequency' => 24]);
 
         $eventId = $this->createEvent($group->id, 'Multi-image Event');
-        $this->addEventImage($eventId, 'https://example.com/first.jpg');
-        $this->addEventImage($eventId, 'https://example.com/second.jpg');
+        $first = $this->addEventImage($eventId);
+        $this->addEventImage($eventId);
 
         $this->artisan('mail:events-digest')->assertExitCode(0);
 
-        Mail::assertSent(EventsDigestMail::class, function (EventsDigestMail $mail) {
-            return $mail->events[0]['imageUrl'] === 'https://example.com/first.jpg';
+        $expected = config('freegle.images.domain') . "/tcimg_{$first}.jpg";
+        Mail::assertSent(EventsDigestMail::class, function (EventsDigestMail $mail) use ($expected) {
+            return $mail->events[0]['imageUrl'] === $expected;
         });
     }
 

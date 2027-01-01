@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-11-25
+last_reviewed: 2026-12-31
 owner: Freegle ops
 covers:
   - ops/hosts/README.md

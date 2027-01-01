@@ -10,125 +10,128 @@
     @hidden="onHide"
   >
     <template #default>
-      <p>
-        We'll store your address here so that you can easily send it to other
-        people in future. We won't give it out to anyone or send you any junk
-        mail.
-      </p>
-      <h4 v-if="!props.choose">Your addresses</h4>
-      <div v-if="addressOptions?.length">
-        <p v-if="!props.choose">These are your current addresses.</p>
-        <b-row>
-          <b-col cols="12" sm="8">
-            <b-form-select
-              v-model="selectedAddress"
-              :options="addressOptions"
-              class="mb-2 fw-bold"
-            />
-          </b-col>
-          <b-col cols="12" sm="4">
-            <SpinButton
-              icon-name="trash-alt"
-              label="Delete"
-              variant="secondary"
-              @handle="deleteIt"
-            />
-          </b-col>
-        </b-row>
-        <div v-if="selectedAddress">
-          <b-row class="mb-2">
-            <b-col cols="12" sm="8">
-              <div :style="'width: 100%; height: 200px'">
-                <l-map
-                  v-if="showMap && selectedAddressObject"
-                  ref="map"
-                  :zoom="16"
-                  :max-zoom="16"
-                  :center="[
-                    selectedAddressObject.lat,
-                    selectedAddressObject.lng,
-                  ]"
-                >
-                  <MapBackground />
-                  <l-marker
-                    :lat-lng="markerLatLng"
-                    draggable
-                    @update:lat-lng="updateMarker"
-                  />
-                </l-map>
-              </div>
-              <p class="mt-2">
-                <v-icon icon="info-circle" /> Drag the marker if it's not in the
-                right place.
-              </p>
-            </b-col>
-          </b-row>
-          <h5>Directions</h5>
-          <p>
-            Any instructions about how to find it, or where you'll leave items.
-          </p>
+      <div data-ux-label="Address book">
+        <p>
+          We'll store your address here so that you can easily send it to other
+          people in future. We won't give it out to anyone or send you any junk
+          mail.
+        </p>
+        <h4 v-if="!props.choose">Your addresses</h4>
+        <div v-if="addressOptions?.length">
+          <p v-if="!props.choose">These are your current addresses.</p>
           <b-row>
             <b-col cols="12" sm="8">
-              <b-form-textarea
-                v-model="updatedInstructions"
-                rows="2"
-                max-rows="6"
-                class="mb-1"
-              />
-            </b-col>
-            <b-col cols="12" sm="4">
-              <SpinButton
-                icon-name="save"
-                variant="primary"
-                size="lg"
-                label="Save"
-                @handle="saveInstructions"
-              />
-            </b-col>
-          </b-row>
-        </div>
-      </div>
-      <p v-else>You don't have any addresses yet.</p>
-      <b-button
-        v-if="!showAdd"
-        variant="secondary"
-        class="mt-2"
-        @click="addnew"
-      >
-        <v-icon icon="plus" /> Add a new address
-      </b-button>
-      <div v-else>
-        <h4 class="mt-2">Add a new address</h4>
-        <p>Choose a postcode:</p>
-        <b-row>
-          <b-col>
-            <PostCode
-              focus
-              @selected="postcodeSelect"
-              @cleared="postcodeCleared"
-            />
-          </b-col>
-        </b-row>
-        <div v-if="postcode">
-          <p class="mt-2">Choose an address:</p>
-          <b-row v-if="propertyOptions && propertyOptions.length">
-            <b-col cols="12" sm="8">
               <b-form-select
-                v-model="selectedProperty"
-                :options="propertyOptions"
+                v-model="selectedAddress"
+                :options="addressOptions"
                 class="mb-2 fw-bold"
               />
             </b-col>
             <b-col cols="12" sm="4">
               <SpinButton
-                v-if="selectedProperty"
-                label="Add"
-                variant="primary"
-                icon-name="plus"
-                @handle="add"
+                icon-name="trash-alt"
+                label="Delete"
+                variant="secondary"
+                @handle="deleteIt"
               />
             </b-col>
           </b-row>
+          <div v-if="selectedAddress">
+            <b-row class="mb-2">
+              <b-col cols="12" sm="8">
+                <div :style="'width: 100%; height: 200px'">
+                  <l-map
+                    v-if="showMap && selectedAddressObject"
+                    ref="map"
+                    :zoom="16"
+                    :max-zoom="16"
+                    :center="[
+                      selectedAddressObject.lat,
+                      selectedAddressObject.lng,
+                    ]"
+                  >
+                    <MapBackground />
+                    <l-marker
+                      :lat-lng="markerLatLng"
+                      draggable
+                      @update:lat-lng="updateMarker"
+                    />
+                  </l-map>
+                </div>
+                <p class="mt-2">
+                  <v-icon icon="info-circle" /> Drag the marker if it's not in
+                  the right place.
+                </p>
+              </b-col>
+            </b-row>
+            <h5>Directions</h5>
+            <p>
+              Any instructions about how to find it, or where you'll leave
+              items.
+            </p>
+            <b-row>
+              <b-col cols="12" sm="8">
+                <b-form-textarea
+                  v-model="updatedInstructions"
+                  rows="2"
+                  max-rows="6"
+                  class="mb-1"
+                />
+              </b-col>
+              <b-col cols="12" sm="4">
+                <SpinButton
+                  icon-name="save"
+                  variant="primary"
+                  size="lg"
+                  label="Save"
+                  @handle="saveInstructions"
+                />
+              </b-col>
+            </b-row>
+          </div>
+        </div>
+        <p v-else>You don't have any addresses yet.</p>
+        <b-button
+          v-if="!showAdd"
+          variant="secondary"
+          class="mt-2"
+          @click="addnew"
+        >
+          <v-icon icon="plus" /> Add a new address
+        </b-button>
+        <div v-else>
+          <h4 class="mt-2">Add a new address</h4>
+          <p>Choose a postcode:</p>
+          <b-row>
+            <b-col>
+              <PostCode
+                focus
+                @selected="postcodeSelect"
+                @cleared="postcodeCleared"
+              />
+            </b-col>
+          </b-row>
+          <div v-if="postcode">
+            <p class="mt-2">Choose an address:</p>
+            <b-row v-if="propertyOptions && propertyOptions.length">
+              <b-col cols="12" sm="8">
+                <b-form-select
+                  v-model="selectedProperty"
+                  :options="propertyOptions"
+                  class="mb-2 fw-bold"
+                />
+              </b-col>
+              <b-col cols="12" sm="4">
+                <SpinButton
+                  v-if="selectedProperty"
+                  label="Add"
+                  variant="primary"
+                  icon-name="plus"
+                  @handle="add"
+                />
+              </b-col>
+            </b-row>
+          </div>
         </div>
       </div>
     </template>

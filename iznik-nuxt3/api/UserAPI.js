@@ -41,7 +41,10 @@ export default class UserAPI extends BaseAPI {
   }
 
   async fetchByEmail(email, logError = true) {
-    return await this.$getv2('/user/byemail/' + email, {}, logError)
+    // Only the characters a path cannot carry are encoded, so an ordinary address is sent as it
+    // is. The API decodes the parameter.
+    const segment = String(email).replace(/[#?%/\\]/g, encodeURIComponent)
+    return await this.$getv2('/user/byemail/' + segment, {}, logError)
   }
 
   async fetchPublicLocation(id) {

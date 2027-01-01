@@ -341,7 +341,9 @@ func getPendingMessageChallenge(db *gorm.DB, userID uint64, groupIDs []uint64) *
 	pendingWhereSQL := "messages_groups.groupid IN (?) AND messages_groups.deleted = 0 AND DATE(messages.arrival) = CURDATE() AND fromuser != ? " +
 		"AND microvolunteering = 1 AND messages.deleted IS NULL AND microactions.id IS NULL " +
 		"AND (microvolunteeringoptions IS NULL OR JSON_EXTRACT(microvolunteeringoptions, '$.approvedmessages') = 1) " +
-		"AND collection = ? AND autoreposts = 0"
+		"AND collection = ? AND autoreposts = 0 " +
+		// A post held for safeguarding is for its moderators to check, and members cannot read it.
+		"AND NOT " + utils.HeldForSafeguardingSQL("messages_groups.msgid")
 	err := db.Table("messages_groups").
 		Select("messages_groups.msgid").
 		Joins("INNER JOIN messages ON messages.id = messages_groups.msgid").
@@ -1078,16 +1080,47 @@ func reporterIsModOf(db *gorm.DB, reporterID uint64, groupid uint64) bool {
 	return c > 0
 }
 
+// postIsOnGroup reports whether the post has a live copy on the group.
+func postIsOnGroup(db *gorm.DB, msgid uint64, groupid uint64) bool {
+	if groupid == 0 {
+		return false
+	}
+	var c int64
+	db.Table("messages_groups").Where("msgid = ? AND groupid = ? AND deleted = 0", msgid, groupid).Count(&c)
+	return c > 0
+}
+
+// ReportCountMinAgeDays is how old an account must be before its "shouldn't be here"
+// counts towards the two that take a post down.
+const ReportCountMinAgeDays = 7
+
 // distinctRejectCount counts the PEOPLE who have said "shouldn't be here" about a post,
 // across both routes into the quorum: the report button and the in-app CheckMessage task.
 // microactions carries a unique key on (userid, msgid) (`userid_2`), so one person's repeat
 // verdict updates their single row rather than adding a vote - COUNT(DISTINCT userid) says
 // that out loud and stays correct if that key ever changes.
+//
+// Only people whose word should take a post down count: an account more than
+// ReportCountMinAgeDays old that is a member of a community the post is on. For a post
+// nobody addressed to a community (PostIsUnaddressed), the people who see it are often not
+// members where it was placed, so membership of any community is enough. Support and Admin
+// always count. Every verdict is still recorded and still reaches the volunteers; this only
+// decides which ones count, and it applies to verdicts already recorded too.
 func distinctRejectCount(db *gorm.DB, msgid uint64) int64 {
+	membership := "EXISTS (SELECT 1 FROM memberships INNER JOIN messages_groups ON messages_groups.groupid = memberships.groupid " +
+		"AND messages_groups.msgid = microactions.msgid AND messages_groups.deleted = 0 " +
+		"WHERE memberships.userid = microactions.userid AND memberships.collection = ?)"
+	if modmessaging.PostIsUnaddressed(db, msgid) {
+		membership = "EXISTS (SELECT 1 FROM memberships WHERE memberships.userid = microactions.userid AND memberships.collection = ?)"
+	}
+
 	var c int64
 	db.Table("microactions").
-		Select("COUNT(DISTINCT userid)").
-		Where("msgid = ? AND result = 'Reject' AND comments IS NOT NULL AND (msgcategory IS NULL OR msgcategory = 'ShouldntBeHere')", msgid).
+		Select("COUNT(DISTINCT microactions.userid)").
+		Joins("INNER JOIN users ON users.id = microactions.userid").
+		Where("microactions.msgid = ? AND microactions.result = 'Reject' AND microactions.comments IS NOT NULL AND (microactions.msgcategory IS NULL OR microactions.msgcategory = 'ShouldntBeHere')", msgid).
+		Where("(users.systemrole IN (?, ?) OR ((users.added IS NULL OR users.added < DATE_SUB(NOW(), INTERVAL ? DAY)) AND "+membership+"))",
+			utils.SYSTEMROLE_SUPPORT, utils.SYSTEMROLE_ADMIN, ReportCountMinAgeDays, utils.COLLECTION_APPROVED).
 		Scan(&c)
 	return c
 }
@@ -1095,7 +1128,8 @@ func distinctRejectCount(db *gorm.DB, msgid uint64) int64 {
 // RecordReportVerdict treats a report of a post (the User2Mod chat message the website
 // report flow sends, targeted at `groupid`) as a microvolunteering "Reject" verdict, so
 // website reports feed the SAME review quorum as in-app CheckMessage checks:
-//   - a MODERATOR of the reported group (or Support/Admin) counts as quorum on their own:
+//   - a MODERATOR of the reported group, reporting a post on that group (or Support/Admin),
+//     counts as quorum on their own:
 //     the post is pulled to Pending on ALL its groups (home + rippled-out) immediately.
 //     A scoped single-group pend proved insufficient - the other copies stayed live in
 //     browse and the next digest (Discourse 9862);
@@ -1153,9 +1187,11 @@ func RecordReportVerdict(db *gorm.DB, reporterID uint64, msgid uint64, groupid u
 		return
 	}
 
-	// A moderator's report is quorum on its own: pull the post to Pending everywhere.
-	if reporterIsModOf(db, reporterID, groupid) {
-		SendForReviewAllGroups(db, msgid, reason, nil, nil)
+	// A moderator's report about a post on their own community is quorum on its own: pull the
+	// post to Pending everywhere, naming them in the log. About a post that is not on it, the
+	// report counts as one ordinary verdict.
+	if reporterIsModOf(db, reporterID, groupid) && (auth.IsAdminOrSupport(reporterID) || postIsOnGroup(db, msgid, groupid)) {
+		SendForReviewAllGroups(db, msgid, reason, &reporterID, nil)
 	} else {
 		// Aggregate quorum (all distinct Reject verdicts, reports or in-app checks)
 		// pulls the post to Pending on every community it is on.
@@ -1179,6 +1215,10 @@ func listMicroActions(c *fiber.Ctx, db *gorm.DB, myid uint64) error {
 	// Determine which groups to query.
 	var groupIDs []uint64
 	if groupidParam > 0 {
+		// Who judged which post, and what they said, is for the community's moderators.
+		if !user.IsModOfGroup(myid, uint64(groupidParam)) {
+			return fiber.NewError(fiber.StatusForbidden, "Not a moderator of this community")
+		}
 		groupIDs = []uint64{uint64(groupidParam)}
 	} else {
 		groupIDs = user.GetActiveModGroupIDs(myid)

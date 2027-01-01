@@ -151,6 +151,38 @@ class ContentCheckServiceTest extends TestCase
         $this->assertTrue($this->callPrivate('matchesFuzzy', 'spare medicaton', 'medication'));
     }
 
+    public function test_matches_fuzzy_reads_each_new_text_and_repeated_or_numeric_words(): void
+    {
+        $repeated = str_repeat('sofa, ', 5000).'Beleived 12345678';
+        $this->assertTrue($this->callPrivate('matchesFuzzy', $repeated, 'believed'));
+        $this->assertTrue($this->callPrivate('matchesFuzzy', $repeated, 'sofa'));
+        $this->assertTrue($this->callPrivate('matchesFuzzy', $repeated, '123456789'));
+        // The next text is split afresh, not read from the last one.
+        $this->assertFalse($this->callPrivate('matchesFuzzy', 'a clean offer', 'believed'));
+        $this->assertTrue($this->callPrivate('matchesFuzzy', 'a clean offer', 'offer'));
+    }
+
+    public function test_within_one_edit_agrees_with_damerau_levenshtein(): void
+    {
+        mt_srand(7);
+        $alphabet = 'abc';
+        for ($n = 0; $n < 3000; $n++) {
+            $a = '';
+            $b = '';
+            for ($i = mt_rand(0, 6); $i > 0; $i--) {
+                $a .= $alphabet[mt_rand(0, 2)];
+            }
+            for ($i = mt_rand(0, 6); $i > 0; $i--) {
+                $b .= $alphabet[mt_rand(0, 2)];
+            }
+            $this->assertSame(
+                $this->callPrivate('damerauLevenshtein', $a, $b) <= 1,
+                $this->callPrivate('withinOneEdit', $a, $b),
+                "'$a' and '$b'"
+            );
+        }
+    }
+
     public function test_matches_fuzzy_short_keyword_no_levenshtein(): void
     {
         // Short keywords (< 8 chars) use only exact/inflection, not levenshtein

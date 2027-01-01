@@ -80,21 +80,40 @@ build-and-test check fails within seconds with "Forked prs not allowed to run on
 projects", and nothing has run. This is a security control, not a fault: a fork's code
 would run on a runner that is reused between builds, beside the project's secrets.
 
-To run CI for one, a maintainer reads every line of the pull request and then applies
-the **Run CI** label. `.github/workflows/fork-pr-ci.yml` points a branch `ci/pr-<number>`
-at the commit that was reviewed, CircleCI builds it as an ordinary push, and the result
-appears on the pull request. The label is then taken off. It approves one commit, so
-any later push needs another review and the label again. The branch is deleted when the
-pull request closes.
+To run CI for one, a maintainer reads every line of the pull request at its latest
+commit, copies that commit's full id (the 40-character one, from the Commits tab), and
+comments on the pull request with nothing else:
+
+```
+/run-ci 0123456789abcdef0123456789abcdef01234567
+```
+
+`.github/workflows/fork-pr-ci.yml` points a branch `ci/pr-<number>` at exactly that
+commit, CircleCI builds it as an ordinary push, and the result appears on the pull
+request. The comment approves that one commit, so any later push needs another review
+and another comment with the new id. The branch is deleted when the pull request closes.
+
+The commit id is what makes this safe. A label or an approving review does not name the
+commit that was read, so a push landing just before the click would be run unread. With
+the id, a push before the comment is refused and a push after it is ignored.
 
 The workflow refuses, and says why on the pull request, when:
 
-- the label was applied by someone without write access;
-- the contributor pushed again after the label was applied;
-- the pull request changes what CI itself runs: `.circleci/`, `.github/`, `scripts/`,
-  `status-nuxt/`, compose files, Dockerfiles, or dependency manifests and lockfiles.
-  Those cannot be judged from a label, so a maintainer pushes such a branch themselves
-  after reviewing it.
+- the comment came from someone without write access;
+- the comment does not give a full commit id, or has anything else in it;
+- the commit named is not the pull request's head, for instance because the contributor
+  pushed again after it was read;
+- the pull request changes what CI itself runs: `.circleci/`, `.github/`, `.claude/`, `scripts/`,
+  `status-nuxt/`, shell scripts in the top folder, `freegle`, `discourse-frontline/check.sh`,
+  compose files, Dockerfiles, or dependency manifests and lockfiles.
+  Those cannot be judged from the diff alone, so a maintainer pushes such a branch
+  themselves after reviewing it. The files are taken from a comparison of the base
+  branch with the commit named, so they are that commit's;
+- that comparison lists 300 files or more, or no list at all, because GitHub stops at
+  300 and a full list may leave something out.
+
+The decision is in `.github/scripts/fork-pr-ci-approve.sh`; its tests are
+`.github/scripts/test-fork-pr-ci-approve.sh`, run directly with a stand-in `gh`.
 
 ## Environment Variables
 

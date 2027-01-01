@@ -224,6 +224,27 @@ class UserForgetTest extends TestCase
         $this->assertNotNull($updated->deleted);
     }
 
+    public function test_forget_copes_with_a_post_whose_community_row_is_gone(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $other = $this->createTestGroup();
+        $this->createMembership($user, $group);
+
+        // A post a moderator deleted: its messages_groups row is gone.
+        $deleted = $this->createTestMessage($user, $group, ['textbody' => 'Deleted post']);
+        DB::table('messages_groups')->where('msgid', $deleted->id)->delete();
+        // A post on two communities.
+        $shared = $this->createTestMessage($user, $group, ['textbody' => 'Shared post']);
+        DB::table('messages_groups')->insert(['msgid' => $shared->id, 'groupid' => $other->id, 'collection' => 'Approved', 'arrival' => now()]);
+
+        $user->forget('Test');
+
+        $this->assertNull(DB::table('messages')->where('id', $deleted->id)->value('textbody'));
+        $this->assertSame([1, 1], DB::table('messages_groups')->where('msgid', $shared->id)->pluck('deleted')->map(fn ($d) => (int) $d)->all());
+        $this->assertNotNull(DB::table('users')->where('id', $user->id)->value('forgotten'));
+    }
+
     public function test_forget_clears_chat_message_content(): void
     {
         $user = $this->createTestUser();

@@ -26,6 +26,9 @@ return [
     'api' => [
         'base_url' => EnvSetting::env('FREEGLE_API_BASE_URL', 'https://api.ilovefreegle.org'),
         'v2_url' => EnvSetting::env('FREEGLE_API_V2_URL', 'https://api.ilovefreegle.org/apiv2'),
+        // Shared key for GET /message/{id}/searchmatches, which only the batch may
+        // call. Must match SEARCH_MATCHES_KEY on apiv2. Empty: no saved-search matches.
+        'search_matches_key' => EnvSetting::env('SEARCH_MATCHES_KEY', ''),
     ],
 
     // Matched-posts email (matches:notify): emails a member the opposite-type
@@ -137,6 +140,10 @@ return [
         // member in - instead of the "set a new password" email.
         'passwordless' => filter_var(EnvSetting::env('FREEGLE_PASSWORDLESS_LOGIN', false), FILTER_VALIDATE_BOOLEAN),
         'login_link_path' => EnvSetting::env('FREEGLE_LOGIN_LINK_PATH', '/'),
+        // How a new password is stored, the same setting the Go API reads: 'argon2id', or unset for
+        // the old SHA-1 with the shared salt. Both are always accepted at login.
+        'password_hash_format' => EnvSetting::env('PASSWORD_HASH_FORMAT', ''),
+        'password_salt' => EnvSetting::env('PASSWORD_SALT', 'zzzz'),
     ],
     'schedule' => [
         // 'full' (default) runs everything in routes/console.php. 'overlay-only'
@@ -1476,11 +1483,6 @@ return [
     // this compose network the batch container reaches apiv2 on port 8192, and
     // batch-prod must set BROWSE_TOWN_NEAR_URL for its own network.
     'town_near_url' => EnvSetting::env('BROWSE_TOWN_NEAR_URL', 'http://apiv2:8192/api/town/near'),
-
-    // The Go API's merge endpoint, which merges:complete-accepted calls so that a late Accept goes
-    // through the same code as one made on the /merge page. Same reachability note as above:
-    // PROD must set APIV2_MERGE_URL for its network.
-    'apiv2_merge_url' => EnvSetting::env('APIV2_MERGE_URL', 'http://apiv2:8192/api/merge'),
 
     // monitor:deprecated-endpoints observation window (days). Bounded under Loki's
     // max_query_length (~30d) — a longer since-sunset range 400s; this many days of

@@ -22,6 +22,15 @@ const ENTITIES = {
   '&pound;': '£',
 }
 
+/* The API writes a quote in a description as &#34;. A number that is not a character is left as it is. */
+function decodeNumericEntity(entity, number) {
+  const code = /^x/i.test(number)
+    ? parseInt(number.slice(1), 16)
+    : parseInt(number, 10)
+
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
+}
+
 /**
  * Turn arbitrary text (a group's HTML description, a post's plain-text body) into
  * something fit for a meta description: no markup, no runaway whitespace, and short
@@ -32,7 +41,9 @@ export function seoDescription(text, maxLength = 160) {
     return ''
   }
 
-  let ret = String(text).replace(TAG_RE, ' ')
+  let ret = String(text)
+    .replace(TAG_RE, ' ')
+    .replace(/&#(x[0-9a-f]+|\d+);/gi, decodeNumericEntity)
 
   for (const [entity, char] of Object.entries(ENTITIES)) {
     ret = ret.split(entity).join(char)

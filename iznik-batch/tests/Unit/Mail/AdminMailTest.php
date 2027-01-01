@@ -431,6 +431,32 @@ class AdminMailTest extends TestCase
         $this->assertSame('TEST: ADMIN: News', $mail->envelope()->subject);
     }
 
+    public function test_a_test_send_carries_no_login_key(): void
+    {
+        $user = $this->createTestUser();
+        $mail = new AdminMail($user, $this->makeAdmin(['essential' => false]), 'Test Group', null, null, [], 'tester@example.com');
+        $mail->build();
+
+        $html = $mail->render();
+        $text = view('emails.text.admin.admin', $mail->buildViewData())->render();
+        $key = $user->getUserKey();
+
+        $this->assertSame(config('freegle.sites.user') . '/marketing-optout', $mail->marketingOptOutUrl);
+        foreach (['html' => $html, 'text' => $text] as $part => $body) {
+            $this->assertStringContainsStringIgnoringCase('opt out', $body, $part);
+            $this->assertStringNotContainsString($key, $body, $part);
+            $this->assertStringNotContainsString(base64_encode($mail->marketingOptOutUrl . '?u='), $body, $part);
+        }
+    }
+
+    public function test_a_member_copy_keeps_the_keyed_opt_out_link(): void
+    {
+        $user = $this->createTestUser();
+        $mail = new AdminMail($user, $this->makeAdmin(['essential' => false]), 'Test Group');
+
+        $this->assertSame($user->marketingOptOutUrl(), $mail->marketingOptOutUrl);
+    }
+
     private function subjectFor(array $overrides): string
     {
         $mail = new AdminMail($this->createTestUser(), $this->makeAdmin($overrides), 'Test Group');

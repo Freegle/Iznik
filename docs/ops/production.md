@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - docker-compose.override.edge.yml
@@ -58,7 +58,7 @@ host serves the content hostnames directly and does all the background work.
 
 | Machine | Role |
 |---------|------|
-| **Load balancer** ("applb") | HAProxy. TLS termination and the public front door for everything that is not served by Netlify or directly by the Docker host. Chooses backends per hostname/path (table below), terminates the old-domain redirects, and applies per-user API rate limits. |
+| **Load balancer** ("applb") | HAProxy. TLS termination and the public front door for everything that is not served by Netlify or directly by the Docker host. Chooses backends per hostname/path (table below), terminates the old-domain redirects, and applies rate limits per address (an IPv6 client by its /64) and per address and member to the API and shortlinks, and per address to uploads and the routing server. |
 | **Database nodes** ("db2", "db3") | A **Percona XtraDB Cluster** - both are equal masters; there is no primary/replica. Each node **also** runs, natively under monit: the **v2 Go API**, the **spatial (KNN)** server and the **routing** server. |
 | **Arbitrator** ("db1") | Runs **garbd**, the Galera arbitrator: a third vote so the cluster keeps quorum if one data node fails, holding no data. Its Percona, API, spatial and routing installs are still present but stopped, masked at boot and left unmonitored by monit, and it stays listed in the load balancer as a backup that health-checks down. Bringing it back as a full member is [a runbook](runbooks/database-node-restart-and-rejoin.md#bringing-the-arbitrator-machine-back-as-a-full-member): grow the disk, stop garbd, start Percona for a full state transfer, rebuild the reach artefacts, re-enable the monit checks. |
 | **Docker host** ("docker", the FreegleDocker host) | One machine running the production Docker Compose stack (profiles `backend,production,mail,edge`): the **batch** scheduler (Laravel jobs), **incoming mail** processing, **Loki** log aggregation, Redis, MJML email rendering, the embedding sidecar (semantic search), the AI support helper, the status monitor, and the **spatial** service that answers place search for `geocode.ilovefreegle.org` - plus the user-facing **edge tier** (below). Natively under monit: a host nginx. |
@@ -78,7 +78,12 @@ frontend machines and have been **consolidated onto the Docker host** as Compose
 services under the `edge` profile (scale-in-place rather than separate machines):
 
 - **front nginx** - single front door for the edge vhosts.
-- **image delivery** - a weserv-based resizing/caching proxy.
+- **image delivery** - a weserv-based resizing/caching proxy. It fetches any address it is given, for
+  anyone, so it must not be able to reach this host's own services. weserv's deny list refuses private
+  addresses, but not names that resolve to them, so the image (`delivery-edge/`) also runs a DNS
+  filter that drops private answers. `scripts/test-delivery-private.sh` checks both. The status
+  container, which runs commands through the Docker socket with no login, is for development and CI
+  and must not run here.
 - **uploads** - tusd, writing to a local spool that the batch scheduler moves into the
   object store within a minute or two. The front nginx answers a read for an upload
   from the spool, then the object store.

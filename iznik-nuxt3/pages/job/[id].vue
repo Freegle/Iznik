@@ -91,7 +91,21 @@ const job = ref(await jobStore.fetchOne(id.value, browserTimeZone()))
 const title = computed(() => filterNonsense(job.value?.title || ''))
 const location = computed(() => jobLocation(job.value?.location))
 
+// Only an ordinary web address is opened. The address comes from the job feed.
+function isWebAddress(url) {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'https:' || protocol === 'http:'
+  } catch (e) {
+    return false
+  }
+}
+
 function openJob() {
+  if (!isWebAddress(job.value?.url)) {
+    return
+  }
+
   // A tap on the card is remembered on this device, so the member is asked once, for any job.
   if (gated.value) {
     jobStore.recordGateTap()
@@ -144,7 +158,7 @@ function openJob() {
 }
 
 onMounted(() => {
-  if (!id.value || job.value?.id !== id.value) {
+  if (!id.value || job.value?.id !== id.value || !isWebAddress(job.value.url)) {
     invalid.value = true
   } else if (jobStore.openedRecently(job.value.id)) {
     // This device opened the advert within the last day: the email link tapped again, or this

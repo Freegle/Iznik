@@ -252,7 +252,8 @@ describe('VolunteerOpportunityModal', () => {
             props: ['modelValue', 'type'],
           },
           GroupSelect: {
-            template: '<select class="group-select"></select>',
+            template:
+              '<select class="group-select" :data-value="modelValue"></select>',
             props: ['modelValue', 'all', 'showCount'],
           },
           VeeForm: {
@@ -361,6 +362,21 @@ describe('VolunteerOpportunityModal', () => {
       const wrapper = createWrapper({ startEdit: true })
       await flushPromises()
       expect(wrapper.text()).toContain('Add Volunteer Opportunity')
+    })
+
+    it('shows a national opportunity as national when it is edited', async () => {
+      const wrapper = createWrapper({ id: 123, startEdit: true })
+      await flushPromises()
+      expect(wrapper.find('.group-select').attributes('data-value')).toBe('-2')
+    })
+
+    it('shows a local opportunity on its community when it is edited', async () => {
+      const wrapper = createWrapper(
+        { id: 123, startEdit: true },
+        { ...mockVolunteering, groups: [5] }
+      )
+      await flushPromises()
+      expect(wrapper.find('.group-select').attributes('data-value')).toBe('5')
     })
 
     it('shows Edit Volunteer Opportunity when editing existing', async () => {

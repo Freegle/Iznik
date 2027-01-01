@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { ROLE_MEMBER, ROLE_MODERATOR } from '~/constants'
 
+const mockDecide = vi.fn().mockResolvedValue({})
 const mockReviewIgnore = vi.fn().mockResolvedValue()
 const mockRemoveMember = vi.fn().mockResolvedValue()
 const mockFetchMembers = vi.fn()
@@ -20,6 +21,7 @@ vi.mock('~/api', () => ({
       save: mockMembershipsSave,
     },
     merge: {
+      decide: mockDecide,
       ask: mockMergeAsk,
       ignore: mockMergeIgnore,
     },
@@ -177,6 +179,18 @@ describe('member store', () => {
 
       await store.askMerge(10, { user1: 100, user2: 200 })
 
+      expect(mockAuthWork.relatedmembers).toBe(0)
+      expect(store.list[10]).toBeUndefined()
+    })
+
+    it('decideMerge sends the decision, and takes the pair off the list and the counter', async () => {
+      const store = useMemberStore()
+      store.config = {}
+      store.list[10] = { id: 10, user1: 100, user2: 200, collection: 'Related' }
+
+      await store.decideMerge(10, 7, true)
+
+      expect(mockDecide).toHaveBeenCalledWith(7, true)
       expect(mockAuthWork.relatedmembers).toBe(0)
       expect(store.list[10]).toBeUndefined()
     })

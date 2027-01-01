@@ -634,6 +634,24 @@ class ChatMessageIngestionServiceTest extends TestCase
         $this->assertSame('This member is asking for money.', $volunteers->text);
     }
 
+    public function test_a_report_has_tracked_links_taken_out(): void
+    {
+        $group = $this->createTestGroup();
+        $member = $this->tnUser();
+        $apiHost = parse_url(config('freegle.api.base_url'), PHP_URL_HOST);
+        $userHost = parse_url(config('freegle.sites.user'), PHP_URL_HOST);
+        $text = "See https://{$apiHost}/e/d/abc123 and https://{$userHost}/one-click-unsubscribe/99/key123 here";
+
+        $report = $this->service->plan($this->record([
+            'from_tn_user_id' => $member->tnuserid, 'to_email' => $this->volunteers($group->id),
+            'subject' => 'Reporting member "x"', 'content' => $text,
+        ]));
+
+        $this->assertStringContainsString('See', $report->text);
+        $this->assertStringNotContainsString('/e/d/', $report->text);
+        $this->assertStringNotContainsString('one-click-unsubscribe', $report->text);
+    }
+
     public function test_volunteers_drops(): void
     {
         $member = $this->tnUser();

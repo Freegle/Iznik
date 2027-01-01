@@ -43,6 +43,36 @@ class CommunityNewsResearchServiceTest extends TestCase
         return app(CommunityNewsResearchService::class);
     }
 
+    /** A web_search result block, as the Messages API returns it, listing these pages. */
+    private function searchResults(array $urls): array
+    {
+        return ['type' => 'web_search_tool_result', 'tool_use_id' => 'srvtoolu_1', 'content' => array_values(array_map(
+            fn ($u) => ['type' => 'web_search_result', 'url' => $u, 'title' => 'A page'],
+            $urls,
+        ))];
+    }
+
+    /**
+     * What `claude -p --output-format stream-json --verbose` prints: one JSON event a line, a WebSearch
+     * call and its result listing these pages, then the result event.
+     */
+    private function cliStream(array $result, array $searchUrls = []): string
+    {
+        $links = json_encode(array_map(fn ($u) => ['title' => 'A page', 'url' => $u], $searchUrls));
+        $events = [
+            ['type' => 'system', 'subtype' => 'init'],
+            ['type' => 'assistant', 'message' => ['content' => [
+                ['type' => 'tool_use', 'id' => 'toolu_search', 'name' => 'WebSearch', 'input' => ['query' => 'Testville events']],
+            ]]],
+            ['type' => 'user', 'message' => ['content' => [
+                ['type' => 'tool_result', 'tool_use_id' => 'toolu_search', 'content' => "Web search results for query: \"Testville events\"\n\nLinks: ".$links],
+            ]]],
+            ['type' => 'result'] + $result,
+        ];
+
+        return implode("\n", array_map('json_encode', $events))."\n";
+    }
+
     public function test_research_stores_items_and_intro(): void
     {
         config(['freegle.communitynews.anthropic_api_key' => 'test-key']);
@@ -57,7 +87,10 @@ class CommunityNewsResearchServiceTest extends TestCase
 
         Http::fake(['api.anthropic.com/*' => Http::response([
             'stop_reason' => 'end_turn',
-            'content' => [['type' => 'text', 'text' => "Here you go:\n\n" . $json]],
+            'content' => [
+                $this->searchResults(['https://example.org/repair', 'https://example.org/litter']),
+                ['type' => 'text', 'text' => "Here you go:\n\n" . $json],
+            ],
         ], 200)]);
 
         $area = $this->area();
@@ -119,6 +152,7 @@ class CommunityNewsResearchServiceTest extends TestCase
         Http::fake(['api.anthropic.com/*' => Http::sequence()
             ->push(['stop_reason' => 'pause_turn', 'content' => [
                 ['type' => 'server_tool_use', 'id' => 'srv', 'name' => 'web_search', 'input' => []],
+                $this->searchResults(['https://x.org']),
             ]], 200)
             ->push(['stop_reason' => 'end_turn', 'content' => [
                 ['type' => 'text', 'text' => $json],
@@ -152,7 +186,7 @@ class CommunityNewsResearchServiceTest extends TestCase
         Http::fake();
         // claude -p --output-format json wraps the answer as {"result": "..."}.
         Process::fake([
-            '*' => Process::result(output: json_encode(['type' => 'result', 'result' => $json, 'total_cost_usd' => 0.0])),
+            '*' => Process::result(output: $this->cliStream(['result' => $json, 'total_cost_usd' => 0.0], ['https://example.org/seeds'])),
         ]);
 
         $area = $this->area();
@@ -292,6 +326,105 @@ class CommunityNewsResearchServiceTest extends TestCase
         $this->assertSame(0, CommunityNewsItem::where('areaid', $area->id)->count());
         Http::assertNothingSent();
         Process::assertNothingRan();
+    }
+
+    public function test_the_cli_runs_in_its_own_folder_with_only_web_tools(): void
+    {
+        config([
+            'freegle.communitynews.oauth_token' => 'sk-ant-oat01-test',
+            'freegle.communitynews.claude_config_dir' => sys_get_temp_dir().'/cn-claude-test-'.uniqid(),
+        ]);
+        Http::fake();
+        Process::fake(['*' => Process::result(output: $this->cliStream(['result' => json_encode(['intro' => '', 'items' => []])]))]);
+
+        $this->svc()->researchArea($this->area());
+
+        Process::assertRan(function ($process) {
+            $cmd = $process->command;
+            $path = (function () {
+                return $this->path ?? null;
+            })->call($process);
+            $refused = $cmd[array_search('--disallowedTools', $cmd, true) + 1] ?? '';
+
+            return $path === config('freegle.communitynews.claude_config_dir')
+                && in_array('--disallowedTools', $cmd, true)
+                && array_diff(['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'Write', 'Task'], explode(',', $refused)) === [];
+        });
+    }
+
+    public function test_an_item_is_kept_only_when_its_link_came_back_from_the_search(): void
+    {
+        config(['freegle.communitynews.anthropic_api_key' => 'test-key']);
+        Http::fake(['api.anthropic.com/*' => Http::response([
+            'stop_reason' => 'end_turn',
+            'content' => [
+                $this->searchResults(['https://example.org/fair/', 'https://example.org/swap']),
+                ['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => [
+                    ['title' => 'Fair', 'blurb' => 'On Saturday.', 'url' => 'https://EXAMPLE.org/fair#when', 'source' => 'Council'],
+                    ['title' => 'Sign up', 'blurb' => 'Register here.', 'url' => 'https://signup.example.net/register', 'source' => 'Council'],
+                    ['title' => 'Swap', 'blurb' => 'Bring a jumper.', 'url' => 'https://example.org/swap?ref=1', 'source' => 'Library'],
+                ]])],
+            ],
+        ], 200)]);
+
+        $area = $this->area();
+        $this->svc()->researchArea($area);
+
+        $this->assertSame(['Fair'], CommunityNewsItem::where('areaid', $area->id)->pluck('title')->all());
+    }
+
+    public function test_a_link_is_kept_when_only_its_scheme_or_dropped_query_differs(): void
+    {
+        config(['freegle.communitynews.anthropic_api_key' => 'test-key']);
+        Http::fake(['api.anthropic.com/*' => Http::response([
+            'stop_reason' => 'end_turn',
+            'content' => [
+                $this->searchResults(['https://example.org/fair', 'https://example.org/swap?utm_source=x']),
+                ['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => [
+                    ['title' => 'Fair', 'blurb' => 'On Saturday.', 'url' => 'http://example.org/fair', 'source' => 'Council'],
+                    ['title' => 'Swap', 'blurb' => 'Bring a jumper.', 'url' => 'https://example.org/swap', 'source' => 'Library'],
+                    ['title' => 'Other', 'blurb' => 'Elsewhere.', 'url' => 'https://example.org/swap?id=2', 'source' => 'Library'],
+                ]])],
+            ],
+        ], 200)]);
+
+        $area = $this->area();
+        $this->svc()->researchArea($area);
+
+        $this->assertEqualsCanonicalizing(['Fair', 'Swap'], CommunityNewsItem::where('areaid', $area->id)->pluck('title')->all());
+    }
+
+    public function test_a_link_on_a_curated_source_site_is_kept_without_a_search(): void
+    {
+        config(['freegle.communitynews.anthropic_api_key' => 'test-key']);
+        Http::fake(['api.anthropic.com/*' => Http::response([
+            'stop_reason' => 'end_turn',
+            'content' => [['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => [
+                ['title' => 'Council fair', 'blurb' => 'On Saturday.', 'url' => 'https://oxford.gov.uk/news/fair', 'source' => 'Council'],
+                ['title' => 'Look-alike', 'blurb' => 'Register here.', 'url' => 'https://oxford.gov.uk.example.net/fair', 'source' => 'Council'],
+            ]])]],
+        ], 200)]);
+
+        $seed = [['name' => 'Oxford City Council News', 'url' => 'https://www.oxford.gov.uk/rss/news', 'type' => 'rss']];
+        [, $items] = $this->svc()->generate($this->area(), $seed);
+
+        $this->assertSame(['Council fair'], array_column($items, 'title'));
+    }
+
+    public function test_the_cli_keeps_only_links_its_web_search_returned(): void
+    {
+        config(['freegle.communitynews.oauth_token' => 'sk-ant-oat01-test']);
+        Http::fake();
+        $json = json_encode(['intro' => 'Hi', 'items' => [
+            ['title' => 'Fair', 'blurb' => 'On Saturday.', 'url' => 'https://example.org/fair', 'source' => 'Council'],
+            ['title' => 'Sign up', 'blurb' => 'Register here.', 'url' => 'https://signup.example.net/register', 'source' => 'Council'],
+        ]]);
+        Process::fake(['*' => Process::result(output: $this->cliStream(['result' => $json], ['https://example.org/fair']))]);
+
+        $area = $this->area();
+        $this->svc()->researchArea($area);
+
+        $this->assertSame(['Fair'], CommunityNewsItem::where('areaid', $area->id)->pluck('title')->all());
     }
 
     public function test_parse_strips_fence_and_drops_unsafe_url(): void
@@ -448,7 +581,10 @@ class CommunityNewsResearchServiceTest extends TestCase
     {
         return [
             'stop_reason' => 'end_turn',
-            'content' => [['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => $items])]],
+            'content' => [
+                $this->searchResults(array_filter(array_column($items, 'url'))),
+                ['type' => 'text', 'text' => json_encode(['intro' => 'Hi', 'items' => $items])],
+            ],
         ];
     }
 

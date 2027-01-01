@@ -72,7 +72,7 @@ describe('LocationAPI', () => {
       const url = calledUrl()
       // An unencoded & would start a bogus parameter and truncate the search term;
       // an unencoded # would drop everything after it.
-      expect(url).toContain('q=sofa%20%26%20chair%20%232')
+      expect(url).toContain('q=sofa+%26+chair+%232')
       expect(url).not.toContain('q=sofa & chair')
     })
 

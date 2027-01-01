@@ -175,6 +175,21 @@ describe('GoogleOneTap', () => {
       })
     })
 
+    it('does not write the Google token or what it says to the console', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+      createWrapper()
+      await flushPromises()
+
+      await window.handleGoogleCredentialsResponse({
+        credential: 'test-jwt-token',
+      })
+
+      const logged = JSON.stringify(logSpy.mock.calls)
+      logSpy.mockRestore()
+      expect(logged).not.toContain('test-jwt-token')
+      expect(logged).not.toContain('test@example.com')
+    })
+
     it('emits loggedin on successful login', async () => {
       const wrapper = createWrapper()
       await flushPromises()

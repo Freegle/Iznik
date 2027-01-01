@@ -1004,6 +1004,34 @@ class ContentCheckService
         return 12742 * asin(min(1.0, sqrt($a)));
     }
 
+    /** The last text split by fuzzyTokens(), and its words. */
+    private ?string $fuzzyTokensFor = null;
+
+    private array $fuzzyTokens = [];
+
+    /**
+     * The distinct lower-case words of a text, as keys. Every keyword is matched against the same
+     * text in turn, so it is split once rather than once per keyword, and a word repeated many
+     * times is compared once.
+     */
+    private function fuzzyTokens(string $haystack): array
+    {
+        if ($this->fuzzyTokensFor !== $haystack) {
+            $tokens = [];
+            foreach (preg_split('/\s+/', $haystack, -1, PREG_SPLIT_NO_EMPTY) as $token) {
+                // Strip common edge punctuation so "cash," or "(money)" still match.
+                $token = trim($token, ".,;:!?\"'()[]{}");
+                if ($token !== '') {
+                    $tokens[strtolower($token)] = true;
+                }
+            }
+            $this->fuzzyTokensFor = $haystack;
+            $this->fuzzyTokens = $tokens;
+        }
+
+        return $this->fuzzyTokens;
+    }
+
     private function matchesFuzzy(string $haystack, string $keyword): bool
     {
         $kwLower = strtolower($keyword);
@@ -1019,42 +1047,40 @@ class ContentCheckService
             return (bool) preg_match('/\b' . preg_quote($kwLower, '/') . '\b/', $haystack);
         }
 
-        $variants = $this->inflectionVariants($kwLower);
+        $tokens = $this->fuzzyTokens($haystack);
+        if (isset($tokens[$kwLower])) {
+            return true;
+        }
 
-        foreach (preg_split('/\s+/', $haystack, -1, PREG_SPLIT_NO_EMPTY) as $token) {
-            // Strip common edge punctuation so "cash," or "(money)" still match.
-            $token = trim($token, ".,;:!?\"'()[]{}");
-            if ($token === '') {
-                continue;
-            }
-            $tokLow = strtolower($token);
-
-            if ($tokLow === $kwLower) {
+        foreach ($this->inflectionVariants($kwLower) as $variant) {
+            if (isset($tokens[$variant])) {
                 return true;
             }
+        }
 
-            if (in_array($tokLow, $variants, true)) {
-                return true;
-            }
+        if ($kwLen < self::FUZZY_LEVENSHTEIN_MIN_KW_LEN) {
+            return false;
+        }
 
-            if ($kwLen >= self::FUZZY_LEVENSHTEIN_MIN_KW_LEN) {
-                $tokLen = strlen($tokLow);
-                $ratio  = $tokLen / $kwLen;
-                if ($ratio >= 0.75 && $ratio <= 1.25 && $this->damerauLevenshtein($tokLow, $kwLower) <= 1
-                    && !$this->isSingleSubstitution($tokLow, $kwLower)) {
-                    // Reject initial-consonant swaps: "hangers" vs "bangers" differ only
-                    // at position 0 and produce a completely different word, not a typo.
-                    $firstDiff = null;
-                    $minLen    = min(strlen($tokLow), strlen($kwLower));
-                    for ($i = 0; $i < $minLen; $i++) {
-                        if ($tokLow[$i] !== $kwLower[$i]) {
-                            $firstDiff = $i;
-                            break;
-                        }
+        foreach ($tokens as $tokLow => $_) {
+            // A word made only of digits comes back from the array as an integer.
+            $tokLow = (string) $tokLow;
+            $tokLen = strlen($tokLow);
+            $ratio  = $tokLen / $kwLen;
+            if ($ratio >= 0.75 && $ratio <= 1.25 && $this->withinOneEdit($tokLow, $kwLower)
+                && !$this->isSingleSubstitution($tokLow, $kwLower)) {
+                // Reject initial-consonant swaps: "hangers" vs "bangers" differ only
+                // at position 0 and produce a completely different word, not a typo.
+                $firstDiff = null;
+                $minLen    = min(strlen($tokLow), strlen($kwLower));
+                for ($i = 0; $i < $minLen; $i++) {
+                    if ($tokLow[$i] !== $kwLower[$i]) {
+                        $firstDiff = $i;
+                        break;
                     }
-                    if ($firstDiff !== 0) {
-                        return true;
-                    }
+                }
+                if ($firstDiff !== 0) {
+                    return true;
                 }
             }
         }
@@ -1119,6 +1145,41 @@ class ContentCheckService
         }
 
         return $variants;
+    }
+
+    /**
+     * damerauLevenshtein($a, $b) <= 1, worked out in one pass rather than by filling the whole
+     * table: it runs once for every word of a text against every fuzzy keyword.
+     */
+    private function withinOneEdit(string $a, string $b): bool
+    {
+        $la = strlen($a);
+        $lb = strlen($b);
+        if (abs($la - $lb) > 1) {
+            return false;
+        }
+        if ($la < $lb) {
+            [$a, $b, $la, $lb] = [$b, $a, $lb, $la];
+        }
+
+        // The first place they differ; everything before it is shared.
+        $i = 0;
+        $min = min($la, $lb);
+        while ($i < $min && $a[$i] === $b[$i]) {
+            $i++;
+        }
+        if ($i === $min) {
+            return true;
+        }
+
+        if ($la !== $lb) {
+            // One letter extra in $a.
+            return substr($a, $i + 1) === substr($b, $i);
+        }
+
+        // One letter changed, or two neighbours swapped.
+        return substr($a, $i + 1) === substr($b, $i + 1)
+            || ($i + 1 < $la && $a[$i] === $b[$i + 1] && $a[$i + 1] === $b[$i] && substr($a, $i + 2) === substr($b, $i + 2));
     }
 
     /**

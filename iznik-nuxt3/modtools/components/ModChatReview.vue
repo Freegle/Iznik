@@ -1,5 +1,5 @@
 <template>
-  <div v-if="message">
+  <div v-if="message" data-ux-label="Chat review">
     <b-card no-body>
       <b-card-header>
         <div class="d-flex justify-content-between flex-wrap">

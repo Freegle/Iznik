@@ -351,16 +351,27 @@
                   </h2>
                   <b-table striped :items="items" :fields="fields">
                     <template #cell(location)="data">
-                      <!-- eslint-disable-next-line -->
-                      <span v-html="data.value" />
+                      <nuxt-link
+                        class="black"
+                        :to="'/explore/' + data.value.nameshort"
+                        >{{ data.value.name }}</nuxt-link
+                      >
                     </template>
                     <template #cell(members)="data">
-                      <!-- eslint-disable-next-line -->
-                      <span v-html="data.value" />
+                      {{ data.value.count }}
+                      <template v-if="data.value.of">
+                        (<span class="text-muted small"
+                          >of {{ data.value.of }}</span
+                        >)
+                      </template>
                     </template>
                     <template #cell(monthly)="data">
-                      <!-- eslint-disable-next-line -->
-                      <span v-html="data.value" />
+                      {{ data.value.count }}
+                      <template v-if="data.value.of">
+                        (<span class="text-muted small"
+                          >of {{ data.value.of }}</span
+                        >)
+                      </template>
                     </template>
                   </b-table>
                   <p v-if="someoverlap" class="text-muted small ps-1 mb-0">
@@ -416,6 +427,7 @@ import { loadLeaflet } from '~/composables/useMap'
 import { useAuthorityStore } from '~/stores/authority'
 import { MAX_MAP_ZOOM } from '~/constants'
 import StatsImpact from '~/components/StatsImpact.vue'
+import { authorityStatsRows } from '~/composables/authorityStatsRows'
 import { buildHead } from '~/composables/useBuildHead'
 import { useStatsStore } from '~/stores/stats'
 import {
@@ -458,7 +470,9 @@ useHead(
 )
 
 // Data properties
-const id = route.params.id
+// Authority ids are numbers. Anything else fetches nothing and the page stays on its loading
+// message, as it does for an id that does not exist.
+const id = parseInt(route.params.id) || null
 const maxZoom = MAX_MAP_ZOOM
 const zoom = ref(5)
 const tables = ref(false)
@@ -697,55 +711,7 @@ const someoverlap = computed(() => {
   return someoverlaps
 })
 
-const items = computed(() => {
-  const ret = []
-
-  if (stats.value) {
-    const groups = Object.values(stats.value)
-    groups.sort(function (a, b) {
-      return b.avpermonth - a.avpermonth
-    })
-
-    for (const ix in groups) {
-      const group = groups[ix]
-
-      if (group.ApprovedMemberCount.length > 0) {
-        ret.push({
-          location:
-            '<a class="black" href="/explore/' +
-            group.group.nameshort +
-            '">' +
-            group.group.namedisplay +
-            (group.overlap < 1 ? ' *' : '') +
-            '</a>',
-          members:
-            Math.round(
-              group.ApprovedMemberCount[group.ApprovedMemberCount.length - 1]
-                .count * group.overlap
-            ).toLocaleString() +
-            (group.overlap < 1
-              ? ' (<span class="text-muted small">of ' +
-                Math.round(
-                  group.ApprovedMemberCount[
-                    group.ApprovedMemberCount.length - 1
-                  ].count
-                ).toLocaleString() +
-                ')</span>'
-              : ''),
-          monthly:
-            Math.round(group.avpermonth * group.overlap) +
-            (group.overlap < 1
-              ? ' (<span class="text-muted small">of ' +
-                Math.round(group.avpermonth) +
-                ')</span>'
-              : ''),
-        })
-      }
-    }
-  }
-
-  return ret
-})
+const items = computed(() => authorityStatsRows(stats.value))
 
 const markers = computed(() => {
   const ret = []
@@ -1114,7 +1080,10 @@ function toggle() {
 // Lifecycle hooks
 onMounted(async () => {
   await loadLeaflet()
-  fetchData(id)
+
+  if (id) {
+    fetchData(id)
+  }
 })
 </script>
 <style scoped lang="scss">

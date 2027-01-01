@@ -98,12 +98,17 @@ class EmailPathMirrorDriftTest extends TestCase
         // arrive through the API now, and the email path for them is not kept in step.
         'createGroupPostMessage'  => '4df9c65810c7937ad8b621b963a880fdbc214c5dcd5b3e2d3b6042e921867270',
         // The body of createGroupPostMessage, which holds the message, group, history and log writes.
-        'writeGroupPost'          => '21bd6517ef8b590df9a801ea6e8c2eda94e1d4abd484833883243eb5f4d698d8',
+        'writeGroupPost'          => '3325d9110712d69c26ead70b0a733d72ac5e4ad868c99430472d779af01b2976',
 
         // TN chat messages: mirrored in ChatMessageIngestionService (and the gate's predicate), per
         // plans/2026-11-12-tn-api-chat-ingestion.md 4.3. Pinned when the mirror was written.
-        'handleChatNotificationReply' => '5ee34591ca68e1c9e4198be6e95f7a1fd925db4193a2ee975f61e9dd496381df',
-        'handleDirectMail'            => '3d86759d18d1b440d6d8c7b7c10143a54760315b9fcb9188c517246bbbc47974',
+        // Both re-pinned on 30 December: the email path now adds the sending address to an account only when
+        // it is another alias of the same TN username. The API path adds none, and needs no change.
+        // Re-pinned on 31 December: a reply into a chat with the volunteers needs its member or a current
+        // moderator of the community. The API path needs no change: its writer is always the TN member,
+        // and a TN account is never a moderator.
+        'handleChatNotificationReply' => 'aeeb163c0bb5b4cdd2266978fe715affd71ec9ed61da42b4e9f90ea67aee6eba',
+        'handleDirectMail'            => 'fafc2d698aa33c83ca961f32f2faa7f003d161aac0a75950a6a1d6f2fa1406d6',
         // Re-pinned on 23 December: spam from an account that belongs to no community is dropped, and a flag
         // keyword no longer counts as spam there. The API path needs neither: it only ever flags mail to
         // the volunteers, because its senders are all TN members, whom the email path does not drop either.
@@ -117,7 +122,7 @@ class EmailPathMirrorDriftTest extends TestCase
         // Re-pinned on 18 December for #2143: photos sent in the same email as a held reply are held
         // with it (RippleReplyService::holdPhotos). The API path needs no change: TN chat records
         // carry no photos that become separate chat messages.
-        'createChatMessageFromEmail'  => '44d9d95e7cf969b6dec4b5ac5bf9b815f1294de4b98af55439eff36b4af8f72f',
+        'createChatMessageFromEmail'  => '53090e5afd589d4e1105713d03adf08e23f0056a0c993feba672a388da75b66c',
         'findRefMessage'              => 'e68355ad9a5e3313b6959bc01328f2c7bbe87fb3d414a81149dc021fafdc324e',
         'chatIsClosedToModerator'     => '8e633855b20b4c66171948de6398a2375bdb0a2dbd0f21d93f01be3fc1a105ab',
         'isUserInChat'                => 'a8cbc4861a373eee9a65bac460f9da100901337ca43356e539d0491980d3ea31',
@@ -137,7 +142,12 @@ class EmailPathMirrorDriftTest extends TestCase
         // the volunteers from a stranger that is not spam makes an account and opens the chat. The chat
         // API path takes the recipient from the address's id (that is still read) and the sender from
         // TN's own member, so neither change applies there.
-        'findUserByEmail'             => '05aec41d6c4d77dec6cfa9d2a9615702c7b6e5ec3135bef0171a36d8403eef33',
+        //
+        // findUserByEmail re-pinned on 30 December, with step 1 done: an address is matched at its own domain
+        // only. Both paths now look the mailbox up through UserEmail::forMailbox, so the API path has the
+        // same rule. The addresses TN names are at our own domain and TN's aliases share theirs, so neither
+        // changes.
+        'findUserByEmail'             => '9fa4a8744707d3fcd23faaaccde2e4bc9b35cd3628af19d09ad9289379592f8e',
         'findGroup'                   => '6ec3a24af58f6435baa995d5058778bfad872dab7a0dc4bfce37526aaf192b54',
     ];
 

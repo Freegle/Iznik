@@ -6,15 +6,17 @@ use App\Models\User;
 
 /**
  * Who may be merged by an offer. The Go API's merge Accept is the authority and enforces
- * these itself; the batch commands that finish or re-send offers check them first so they
- * can say why an offer was left alone.
+ * these itself; merges:remind checks them first so it can say why an offer was left alone.
  */
 class MergeOfferRules
 {
     /**
-     * Why the two accounts of an offer must not be merged, or null when they may be.
+     * Why the two accounts must not be merged, or null when they may be. $doneBy is the member who would
+     * join them, when it is one member's doing (confirming an address another account has): a join
+     * keeps the higher system role, so neither account may have a higher one than theirs, as in the Go
+     * API's MayMergeAccounts. An offer has no such member, because both accounts must agree.
      */
-    public function accountsRefusal(int $id1, int $id2): ?string
+    public function accountsRefusal(int $id1, int $id2, ?int $doneBy = null): ?string
     {
         if ($id1 === $id2) {
             return 'the two accounts are the same';
@@ -41,7 +43,21 @@ class MergeOfferRules
             return 'an account has opted out of merging';
         }
 
+        if ($doneBy !== null) {
+            $doer = User::find($doneBy);
+
+            if (!$doer || max(self::systemRoleRank($u1), self::systemRoleRank($u2)) > self::systemRoleRank($doer)) {
+                return 'an account has a higher system role than the member joining them';
+            }
+        }
+
         return null;
+    }
+
+    /** How much access a system role gives, lowest first, as systemRoleRank in the Go API. */
+    public static function systemRoleRank(User $user): int
+    {
+        return (int) array_search($user->systemrole, [User::SYSTEMROLE_USER, User::SYSTEMROLE_MODERATOR, User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN], true);
     }
 
     /**

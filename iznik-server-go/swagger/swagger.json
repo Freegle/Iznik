@@ -3509,32 +3509,27 @@
   },
   "/merge": {
    "get": {
-    "description": "Returns pending merge requests for moderator review",
+    "description": "Gets a merge offer through the link of one of its accounts (id and the key from the link as uid; no login). Says which account the link is for (you), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), whether a volunteer will decide instead (referred), who said yes (agreedby: you, other or unknown), and whether it was accepted or turned down.",
     "tags": [
      "merge"
     ],
-    "summary": "Get merge requests",
+    "summary": "Get a merge offer",
     "operationId": "getMerge",
     "responses": {
      "200": {
       "$ref": "#/responses/genericResponse"
      },
-     "401": {
+     "404": {
       "$ref": "#/responses/errorResponse"
      }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
+    }
    },
    "put": {
-    "description": "Creates a new merge request to combine two users",
+    "description": "Creates a merge offer for two accounts and emails each account its own link. Nothing merges until the accounts answer.",
     "tags": [
      "merge"
     ],
-    "summary": "Create merge request",
+    "summary": "Create a merge offer",
     "operationId": "createMerge",
     "responses": {
      "200": {
@@ -3554,11 +3549,11 @@
     ]
    },
    "post": {
-    "description": "Approves or rejects a merge request",
+    "description": "Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the other account was asked. Approve and Decline: a signed-in moderator who may merge the two accounts, on an offer that waits for a volunteer because the other account can't be emailed.",
     "tags": [
      "merge"
     ],
-    "summary": "Action merge request",
+    "summary": "Answer a merge offer",
     "operationId": "postMerge",
     "responses": {
      "200": {
@@ -3567,22 +3562,20 @@
      "400": {
       "$ref": "#/responses/errorResponse"
      },
-     "401": {
+     "404": {
+      "$ref": "#/responses/errorResponse"
+     },
+     "409": {
       "$ref": "#/responses/errorResponse"
      }
-    },
-    "security": [
-     {
-      "BearerAuth": []
-     }
-    ]
+    }
    },
    "delete": {
-    "description": "Deletes a merge request",
+    "description": "Marks two related accounts as dealt with, so they are not suggested again.",
     "tags": [
      "merge"
     ],
-    "summary": "Delete merge request",
+    "summary": "Mark related accounts as dealt with",
     "operationId": "deleteMerge",
     "responses": {
      "200": {
@@ -4633,7 +4626,7 @@
   },
   "/modtools/alert/{id}": {
    "get": {
-    "description": "Returns a single alert by ID (public access)",
+    "description": "Returns a single alert by ID to Admin/Support, its sender and the moderators it went to",
     "tags": [
      "modtools"
     ],
@@ -9041,57 +9034,6 @@
     }
    }
   },
-  "/visualise": {
-   "get": {
-    "description": "Returns items given/taken with locations and user icons for homepage map",
-    "tags": [
-     "visualise"
-    ],
-    "summary": "Get visualisation data",
-    "operationId": "getVisualise",
-    "parameters": [
-     {
-      "type": "number",
-      "description": "Southwest latitude",
-      "name": "swlat",
-      "in": "query",
-      "required": true
-     },
-     {
-      "type": "number",
-      "description": "Southwest longitude",
-      "name": "swlng",
-      "in": "query",
-      "required": true
-     },
-     {
-      "type": "number",
-      "description": "Northeast latitude",
-      "name": "nelat",
-      "in": "query",
-      "required": true
-     },
-     {
-      "type": "number",
-      "description": "Northeast longitude",
-      "name": "nelng",
-      "in": "query",
-      "required": true
-     },
-     {
-      "type": "integer",
-      "description": "Max results (default 5)",
-      "name": "limit",
-      "in": "query"
-     }
-    ],
-    "responses": {
-     "200": {
-      "$ref": "#/responses/visualiseResponse"
-     }
-    }
-   }
-  },
   "/volunteering": {
    "get": {
     "description": "Returns all volunteering opportunities",
@@ -13273,31 +13215,6 @@
    },
    "x-go-package": "github.com/freegle/iznik-server-go/misc"
   },
-  "OtherUser": {
-   "type": "object",
-   "properties": {
-    "icon": {
-     "type": "string",
-     "x-go-name": "Icon"
-    },
-    "id": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "ID"
-    },
-    "lat": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Lat"
-    },
-    "lng": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Lng"
-    }
-   },
-   "x-go-package": "github.com/freegle/iznik-server-go/visualise"
-  },
   "PaginationContext": {
    "description": "PaginationContext is the opaque cursor echoed between pages of the ModTools\nmessage list (Date + last id), serialised into the `context` query param.",
    "type": "object",
@@ -14389,21 +14306,6 @@
    },
    "x-go-package": "github.com/freegle/iznik-server-go/user"
   },
-  "UserIcon": {
-   "type": "object",
-   "properties": {
-    "icon": {
-     "type": "string",
-     "x-go-name": "Icon"
-    },
-    "id": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "ID"
-    }
-   },
-   "x-go-package": "github.com/freegle/iznik-server-go/visualise"
-  },
   "UserInfo": {
    "type": "object",
    "properties": {
@@ -14566,79 +14468,6 @@
     }
    },
    "x-go-package": "github.com/freegle/iznik-server-go/user"
-  },
-  "VisualiseResult": {
-   "type": "object",
-   "properties": {
-    "attachment": {
-     "type": "object",
-     "additionalProperties": {},
-     "x-go-name": "Attachment"
-    },
-    "distance": {
-     "type": "integer",
-     "format": "int64",
-     "x-go-name": "Distance"
-    },
-    "from": {
-     "$ref": "#/definitions/UserIcon"
-    },
-    "fromlat": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Fromlat"
-    },
-    "fromlng": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Fromlng"
-    },
-    "fromuser": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "Fromuser"
-    },
-    "id": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "ID"
-    },
-    "msgid": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "Msgid"
-    },
-    "others": {
-     "type": "array",
-     "items": {
-      "$ref": "#/definitions/OtherUser"
-     },
-     "x-go-name": "Others"
-    },
-    "timestamp": {
-     "type": "string",
-     "x-go-name": "Timestamp"
-    },
-    "to": {
-     "$ref": "#/definitions/UserIcon"
-    },
-    "tolat": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Tolat"
-    },
-    "tolng": {
-     "type": "number",
-     "format": "double",
-     "x-go-name": "Tolng"
-    },
-    "touser": {
-     "type": "integer",
-     "format": "uint64",
-     "x-go-name": "Touser"
-    }
-   },
-   "x-go-package": "github.com/freegle/iznik-server-go/visualise"
   },
   "Volunteering": {
    "type": "object",
@@ -14905,7 +14734,7 @@
    }
   },
   "alertResponse": {
-   "description": "Get alert by ID\n\nReturns a single alert by ID (public access)",
+   "description": "Get alert by ID\n\nReturns a single alert by ID to Admin/Support, its sender and the moderators it went to",
    "schema": {
     "$ref": "#/definitions/Alert"
    }
@@ -15291,12 +15120,6 @@
    "description": "Get user by ID\n\nReturns a single user by ID, or the current user if no ID",
    "schema": {
     "$ref": "#/definitions/User"
-   }
-  },
-  "visualiseResponse": {
-   "description": "Get visualisation data\n\nReturns items given/taken with locations and user icons for homepage map",
-   "schema": {
-    "$ref": "#/definitions/VisualiseResult"
    }
   },
   "volunteeringListResponse": {

@@ -127,7 +127,7 @@ import { reactive, computed, useId } from 'vue'
 import { useModConfigStore } from '~/stores/modconfig'
 import { useStdmsgStore } from '~/stores/stdmsg'
 import { useOurModal } from '~/composables/useOurModal'
-import { useMe } from '~/composables/useMe'
+import { useModConfigLock } from '~/modtools/composables/useModConfigLock'
 
 // Unique per instance so label/for pairs never clash when the component renders twice.
 const formId = useId()
@@ -150,7 +150,6 @@ defineEmits(['hide'])
 const modConfigStore = useModConfigStore()
 const stdmsgStore = useStdmsgStore()
 const { modal, hide } = useOurModal()
-const { myid } = useMe()
 
 const newmsg = reactive([])
 
@@ -188,18 +187,7 @@ const isEdit = computed(
   () => stdmsg.value?.action === 'Edit' || isEditAndMessage.value
 )
 
-const locked = computed(() => {
-  // A protected config with a null createdby has no real lock owner, so it must
-  // not read as locked - otherwise parseInt(null) is NaN, NaN !== myid is always
-  // true, and every user (including the creator) loses the Save/Add and Delete
-  // buttons. Guard createdby truthy first, matching ModSettingsModConfig.vue.
-  return Boolean(
-    config.value &&
-    config.value.protected &&
-    config.value.createdby &&
-    parseInt(config.value.createdby) !== myid.value
-  )
-})
+const { locked } = useModConfigLock(config)
 
 const stdmsg = computed(() => {
   if (!props.id) {

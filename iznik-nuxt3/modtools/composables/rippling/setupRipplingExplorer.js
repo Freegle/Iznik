@@ -29,6 +29,8 @@ import {
   homeGroupOverlapFraction,
 } from './polygon.js'
 import { updateActualReachLayer } from './actualreach.js'
+import { spatialApi } from './spatialapi.js'
+import { escapeHtml } from '~/composables/escapeHtml'
 import { updateOverflowRingLayers } from './overflowrings.js'
 import { swingometerDisplay } from './scoring.js'
 import { pickViewerGroup } from './viewergroup.js'
@@ -65,12 +67,12 @@ export async function setupRipplingExplorer({
   // can otherwise land on whatever page the moderator has since navigated to.
   let destroyed = false
 
-  function apiUrl(path) {
-    const sep = path.includes('?') ? '&' : '?'
-    return `${props.spatialUrl}${path}${sep}jwt=${encodeURIComponent(
-      props.jwt
-    )}`
-  }
+  const spatial = spatialApi(
+    () => props.spatialUrl,
+    () => props.jwt
+  )
+  const apiUrl = spatial.url
+  const spatialFetch = spatial.fetch
 
   const QCOLORS = ['', '#d73027', '#fc8d59', '#fee08b', '#91cf60', '#1a9850']
   const QNAMES = [
@@ -441,7 +443,7 @@ export async function setupRipplingExplorer({
   let catchmentGroupsPromise = null
   function loadCatchmentGroups() {
     if (catchmentGroupsPromise) return catchmentGroupsPromise
-    catchmentGroupsPromise = fetch(apiUrl('/v1/groups/list'))
+    catchmentGroupsPromise = spatialFetch(apiUrl('/v1/groups/list'))
       .then((r) =>
         r.ok ? r.json() : Promise.reject(new Error('groups ' + r.status))
       )
@@ -509,7 +511,7 @@ export async function setupRipplingExplorer({
     const el = document.getElementById('rippling-catchment-extent')
     if (!el) return
     el.style.display = 'none' // hide until we have real data — no "measuring…" flash on a card this prominent
-    fetch(apiUrl(`/v1/group-extent?groupid=${g.id}&mode=drive`))
+    spatialFetch(apiUrl(`/v1/group-extent?groupid=${g.id}&mode=drive`))
       .then((r) =>
         r.ok ? r.json() : Promise.reject(new Error('extent ' + r.status))
       )
@@ -582,7 +584,7 @@ export async function setupRipplingExplorer({
 
   // Fetch the group's boundary ring (for the outline + to punch out of the heatmap). Best-effort.
   function fetchGroupRing(g) {
-    return fetch(
+    return spatialFetch(
       apiUrl(
         `/v1/groups/nearby?lat=${g.lat.toFixed(6)}&lng=${g.lng.toFixed(6)}`
       )
@@ -605,7 +607,7 @@ export async function setupRipplingExplorer({
   // Fetch the inbound catchment (seeded from the whole GROUP AREA, not the centroid, so corridor
   // reach into the group's edges shows) at a given reach in minutes.
   function fetchCatchmentData(g, m) {
-    return fetch(
+    return spatialFetch(
       apiUrl(`/v1/catchment?groupid=${g.id}&minutes=${m}&mode=drive`)
     ).then((r) =>
       r.ok ? r.json() : Promise.reject(new Error('catchment ' + r.status))
@@ -624,7 +626,7 @@ export async function setupRipplingExplorer({
     if (catchmentCache.key === g.id && catchmentCache.hazard) {
       return Promise.resolve(catchmentCache.hazard)
     }
-    return fetch(
+    return spatialFetch(
       apiUrl(
         `/v1/ripple-schedule?lat=${g.lat.toFixed(6)}&lng=${g.lng.toFixed(6)}` +
           `&mode=drive&ticks=9&max_minutes=${REACH_CEILING_MINUTES}&curve=step-70`
@@ -665,7 +667,7 @@ export async function setupRipplingExplorer({
     if (marker) marker.setLatLng([g.lat, g.lng])
     syncUrl()
     const sliderMinutes = parseInt(timeSlider.value)
-    showStatus('Computing catchment for ' + g.name + '…', true)
+    showStatus('Computing catchment for ' + escapeHtml(g.name) + '…', true)
     drawGroupExtent(g, token)
     // Per-group catchment cache: reset on group change, so a redraw at the same
     // reach comes from memory (the /v1/catchment routing call is the slow bit).
@@ -823,7 +825,7 @@ export async function setupRipplingExplorer({
             fill: false,
           })
             .addTo(map)
-            .bindTooltip(g.name + ' — group area')
+            .bindTooltip(escapeHtml(g.name) + ' — group area')
           catchmentGroupLayer.bringToFront()
         }
 
@@ -1172,7 +1174,7 @@ export async function setupRipplingExplorer({
           6
         )}&minutes=${maxReach}&mode=drive&fairness=0`
       )
-      const r = await fetch(url)
+      const r = await spatialFetch(url)
       // Discard a late baseline for a location we've since moved away from.
       if (gen !== locationGeneration) return
       if (!r.ok) return
@@ -1240,7 +1242,7 @@ export async function setupRipplingExplorer({
     // never decides reached-ness. Re-tints when it lands; cleared first so a slow
     // answer can't leave the previous pin's tint showing.
     lastReachableIds = null
-    fetch(
+    spatialFetch(
       apiUrl(
         `/v1/reachable-groups?lat=${currentLat.toFixed(
           6
@@ -1256,7 +1258,7 @@ export async function setupRipplingExplorer({
       })
       .catch(() => {})
 
-    fetch(url)
+    spatialFetch(url)
       .then((r) => {
         if (!r.ok) throw new Error(`Server error ${r.status}`)
         return r.json()
@@ -1628,7 +1630,7 @@ export async function setupRipplingExplorer({
               4
             )}`
           )
-          const data = await fetch(url).then((r) => r.json())
+          const data = await spatialFetch(url).then((r) => r.json())
           if (data.fairness_score === undefined) break
           best = mid
           // Search for the fairness value that achieves the LOCAL baseline
@@ -1677,7 +1679,7 @@ export async function setupRipplingExplorer({
       )}&lng=${currentLng.toFixed(6)}&minutes=${minutes}&mode=${currentMode}`
     )
     try {
-      const r = await fetch(url)
+      const r = await spatialFetch(url)
       const data = await r.json()
       allFreeglers = (data.freeglers || []).filter((e) => e && e.lat && e.lng)
       // Use server-reported total (before any sampling cap) for estimates.
@@ -1861,7 +1863,7 @@ export async function setupRipplingExplorer({
       const url = apiUrl(
         `/v1/groups/nearby?lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}`
       )
-      const r = await fetch(url)
+      const r = await spatialFetch(url)
       // A newer location superseded this fetch while it was in flight — drop the
       // result so the old spot's groups can't overwrite the current ones.
       if (gen !== locationGeneration) return
@@ -1961,7 +1963,7 @@ export async function setupRipplingExplorer({
       })
         .addTo(map)
         .bindTooltip(
-          (isHome ? '🏠 ' : '') + (f.properties.nameshort || 'Group'),
+          (isHome ? '🏠 ' : '') + escapeHtml(f.properties.nameshort || 'Group'),
           { sticky: true }
         )
     })
@@ -1986,7 +1988,7 @@ export async function setupRipplingExplorer({
         'display:flex;align-items:center;gap:5px;padding:1px 0'
       item.innerHTML =
         `<span style="width:10px;height:10px;border-radius:50%;background:${dotColor};flex-shrink:0;display:inline-block"></span>` +
-        `<span>${isHome ? '<b>' : ''}${f.properties.nameshort || '(unnamed)'}${
+        `<span>${isHome ? '<b>' : ''}${escapeHtml(f.properties.nameshort || '(unnamed)')}${
           isHome ? '</b>' : ''
         }</span>` +
         (isHome ? ' <span style="color:#888;font-size:10px">(home)</span>' : '')
@@ -2042,11 +2044,6 @@ export async function setupRipplingExplorer({
     const el = document.getElementById('rippling-reach-groups')
     if (!el) return
     const reached = reachedGroupIds(data)
-    const esc = (s) =>
-      String(s).replace(
-        /[&<>]/g,
-        (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]
-      )
     const hits = groupFeatures
       .filter((f) => reached.has(f.properties.id))
       .map((f) => ({
@@ -2069,7 +2066,7 @@ export async function setupRipplingExplorer({
       hits
         .map(
           (g) =>
-            `<div class="rpl-rg-item">${g.home ? '🏠 ' : '⚡ '}${esc(
+            `<div class="rpl-rg-item">${g.home ? '🏠 ' : '⚡ '}${escapeHtml(
               g.name
             )}</div>`
         )
@@ -2620,7 +2617,7 @@ export async function setupRipplingExplorer({
       }`
     )
     try {
-      return await fetch(scheduleURL).then((r) => r.json())
+      return await spatialFetch(scheduleURL).then((r) => r.json())
     } catch (e) {
       return null
     }

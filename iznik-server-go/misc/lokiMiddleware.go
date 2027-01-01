@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"time"
 )
@@ -51,9 +52,6 @@ type LokiMiddlewareConfig struct {
 	// GetUserId extracts the user ID from the request context.
 	// This is injected to avoid import cycles with the user package.
 	GetUserId func(c *fiber.Ctx) *uint64
-	// GetUserRole extracts the user's system role from the request context.
-	// Returns nil for regular users, or role string for mods/support/admin.
-	GetUserRole func(c *fiber.Ctx) *string
 }
 
 // NewLokiMiddleware creates a Fiber middleware that logs requests to Loki.
@@ -80,10 +78,13 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 			requestHeaders[string(key)] = string(value)
 		})
 
-		// Capture request info before c.Next()
-		method := c.Method()
-		path := c.Path()
-		ip := getClientIP(c)
+		// Capture request info before c.Next(). These are copies: strings from the context point
+		// into the request buffer, which the next request on the connection may reuse before the
+		// line below is written.
+		method := strings.Clone(c.Method())
+		path := strings.Clone(c.Path())
+		ip := strings.Clone(getClientIP(c))
+		omitBodies := omitBodiesFromLog(path)
 
 		// Capture query parameters.
 		queryParams := make(map[string]string)
@@ -121,14 +122,6 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 			c.Set("X-User-Id", fmt.Sprintf("%d", *userId))
 		}
 
-		// Add X-User-Role header for HAProxy to exempt mods/support/admin from rate limiting.
-		if config.GetUserRole != nil {
-			userRole := config.GetUserRole(c)
-			if userRole != nil && *userRole != "" {
-				c.Set("X-User-Role", *userRole)
-			}
-		}
-
 		// Capture response headers and status after processing. A handler that
 		// returned an error has not written its status yet - fiber's ErrorHandler
 		// does that after this middleware returns - so take the status from the
@@ -163,7 +156,7 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 
 		// Log asynchronously using goroutine to avoid blocking response.
 		loki.goroutineWg.Add(1)
-		go func() {
+		utils.SafeGo("loki request log", func() {
 			defer loki.goroutineWg.Done()
 			duration := float64(time.Since(start).Milliseconds())
 
@@ -201,13 +194,29 @@ func NewLokiMiddleware(config LokiMiddlewareConfig) fiber.Handler {
 				extra["freegle_site"] = freegleSite
 			}
 
-			// Log with full request/response data.
+			// Log with full request/response data, except where omitBodiesFromLog says not to.
+			if omitBodies {
+				queryParams, requestBody, responseBody = nil, nil, nil
+			}
 			loki.LogApiRequestFull("v2", method, path, statusCode, duration, userId, extra, queryParams, requestBody, responseBody)
 
 			// Log headers separately (7-day retention for debugging).
 			loki.LogApiHeaders("v2", method, path, requestHeaders, responseHeaders, userId, requestId)
-		}()
+		})
 
 		return err
 	}
+}
+
+// omitBodiesFromLog reports whether the request line for a path leaves out the query, the request
+// body and the response body. Gift Aid declarations hold donors' names and home addresses, which
+// only Gift Aid volunteers may see, and far more people can read the logs. The line itself stays.
+func omitBodiesFromLog(path string) bool {
+	path = strings.ToLower(path)
+	for _, prefix := range []string{"/api/giftaid", "/apiv2/giftaid"} {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

@@ -54,6 +54,14 @@ re-decided while its outcome is still arriving.
 It also opens pull requests, runs its own adversarial review, and leaves them open when that
 review fails. An open request from it is not a reviewed one.
 
+## Start every session through `spawnSession`
+
+The driver has the whole of `../.env` in its environment. A `claude` started with a plain `spawn`
+inherits all of it, tokens included, with no error. `src/session-spawn.ts` passes only
+`SESSION_ENV_KEYS`, and chooses the tools: a fix session gets a shell, a session that reads forum
+posts, questions or Sentry titles does not. Text written by people outside goes only to the second
+kind, fetched by the driver and wrapped with `asData`.
+
 ## Delegates inherit a hard-coded path
 
 Delegate briefs name the main checkout, so a delegate writes there rather than into the worktree

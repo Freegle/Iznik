@@ -43,6 +43,32 @@ vi.mock('tus-js-client', () => ({
   }),
 }))
 
+// The photo is drawn again before upload, as the main uploader does, which leaves out the
+// camera's details (EXIF), the place it was taken included.
+const compressState = vi.hoisted(() => ({ outcome: 'success', options: null }))
+const reencoded = vi.hoisted(() => ({ blob: null }))
+vi.mock('compressorjs', () => ({
+  default: vi.fn(function (file, options) {
+    compressState.options = options
+    if (compressState.outcome === 'error') {
+      options.error(new Error('cannot draw'))
+    } else {
+      options.success(reencoded.blob)
+    }
+  }),
+}))
+
+// A HEIC photo is turned into a JPEG first, as the main uploader does.
+const heicState = vi.hoisted(() => ({ outcome: 'success', args: null }))
+vi.mock('heic-to', () => ({
+  heicTo: vi.fn((args) => {
+    heicState.args = args
+    return heicState.outcome === 'error'
+      ? Promise.reject(new Error('cannot convert'))
+      : Promise.resolve(new Blob(['jpeg bytes'], { type: 'image/jpeg' }))
+  }),
+}))
+
 describe('useBulkPhotoUpload', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -51,6 +77,11 @@ describe('useBulkPhotoUpload', () => {
     tusState.outcome = 'success'
     tusState.uploadUrl = 'https://tus.example.com/files/abc123'
     capturedOptions = undefined
+    compressState.outcome = 'success'
+    compressState.options = null
+    heicState.outcome = 'success'
+    heicState.args = null
+    reencoded.blob = new Blob(['drawn again'], { type: 'image/jpeg' })
 
     mockFindPreviousUploads.mockImplementation(() =>
       Promise.resolve(tusState.previousUploads)
@@ -94,6 +125,56 @@ describe('useBulkPhotoUpload', () => {
       ouruid: 'uid-1',
       info: { width: 100, height: 100 },
     })
+  })
+
+  it('uploads the photo drawn again, not the original file', async () => {
+    const { uploadPhoto } = useBulkPhotoUpload()
+    const file = new File(['camera bytes'], 'sofa.jpg', { type: 'image/jpeg' })
+
+    await uploadPhoto(file)
+
+    expect(compressState.options).toMatchObject({ quality: 0.6, strict: false })
+    expect(capturedOptions).toBeDefined()
+    const { Upload } = await import('tus-js-client')
+    expect(Upload.mock.calls.at(-1)[0]).toBe(reencoded.blob)
+  })
+
+  it('uploads the original when it cannot be drawn, as the main uploader does', async () => {
+    compressState.outcome = 'error'
+    const { uploadPhoto } = useBulkPhotoUpload()
+    const file = new File(['camera bytes'], 'sofa.jpg', { type: 'image/jpeg' })
+
+    await uploadPhoto(file)
+
+    const { Upload } = await import('tus-js-client')
+    expect(Upload.mock.calls.at(-1)[0]).toBe(file)
+  })
+
+  it('turns a HEIC photo into a JPEG, then draws it again', async () => {
+    const { uploadPhoto } = useBulkPhotoUpload()
+    const file = new File(['heic bytes'], 'sofa.heic', { type: 'image/heic' })
+
+    await uploadPhoto(file)
+
+    expect(heicState.args).toMatchObject({ blob: file, type: 'image/jpeg' })
+    const Compressor = (await import('compressorjs')).default
+    const drawn = Compressor.mock.calls.at(-1)[0]
+    expect(drawn.name).toBe('sofa.jpg')
+    expect(drawn.type).toBe('image/jpeg')
+    const { Upload } = await import('tus-js-client')
+    expect(Upload.mock.calls.at(-1)[0]).toBe(reencoded.blob)
+  })
+
+  it('uploads a HEIC photo as it is when it cannot be converted, as the main uploader does', async () => {
+    heicState.outcome = 'error'
+    const { uploadPhoto } = useBulkPhotoUpload()
+    const file = new File(['heic bytes'], 'sofa.heic', { type: 'image/heic' })
+
+    await uploadPhoto(file)
+
+    expect(compressState.options).toBeNull()
+    const { Upload } = await import('tus-js-client')
+    expect(Upload.mock.calls.at(-1)[0]).toBe(file)
   })
 
   it('resumes from a previous upload when one is found', async () => {

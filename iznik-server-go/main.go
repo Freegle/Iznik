@@ -8,8 +8,8 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	fiberadapter "github.com/awslabs/aws-lambda-go-api-proxy/fiber"
 	"github.com/freegle/iznik-server-go/database"
-	"github.com/freegle/iznik-server-go/embedding"
 	"github.com/freegle/iznik-server-go/emailtracking"
+	"github.com/freegle/iznik-server-go/embedding"
 	"github.com/freegle/iznik-server-go/misc"
 	"github.com/freegle/iznik-server-go/router"
 	"github.com/freegle/iznik-server-go/user"
@@ -65,7 +65,7 @@ func main() {
 			// diagnose them. A dropped connection is labelled as such rather
 			// than as a 502 we served - see misc.ErrorLogLabel.
 			if label := misc.ErrorLogLabel(err, code); label != "" {
-				fmt.Printf("%s %d %s %s: %v\n", label, code, ctx.Method(), ctx.OriginalURL(), err)
+				fmt.Printf("%s %d %s %s: %v\n", label, code, ctx.Method(), misc.LoggedURL(ctx), err)
 			}
 
 			return ctx.Status(code).JSON(fiber.Map{
@@ -79,6 +79,9 @@ func main() {
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 	}))
+
+	// Undo request body compression, with a limit, before anything reads the body.
+	app.Use(misc.NewRequestDecodeMiddleware(app.Config().BodyLimit))
 
 	// Use compression unless we're inside the Docker environment.
 	if !strings.Contains(os.Getenv("USER_SITE"), ".localhost") {
@@ -124,16 +127,6 @@ func main() {
 			userIdInJWT, _, _ := user.GetJWTFromRequest(c)
 			if userIdInJWT > 0 {
 				return &userIdInJWT
-			}
-			return nil
-		},
-		GetUserRole: func(c *fiber.Ctx) *string {
-			// Get role from auth middleware (set in c.Locals by authMiddleware).
-			role := c.Locals("userRole")
-			if role != nil {
-				if roleStr, ok := role.(string); ok {
-					return &roleStr
-				}
 			}
 			return nil
 		},

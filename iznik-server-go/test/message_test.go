@@ -8617,7 +8617,7 @@ func TestPatchMessagePartnerAuth(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 44444, ownerID)
 
 	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Offer", 55.9533, -3.1883)
-	key := insertTestPartnerKeyMsg(t, prefix, "test.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 
 	// Partner edits the message subject.
 	body := map[string]interface{}{
@@ -8625,7 +8625,7 @@ func TestPatchMessagePartnerAuth(t *testing.T) {
 		"subject": "Partner Updated Subject",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=44444&email=%s@test.com", key, prefix)
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=44444&email=%s@user.trashnothing.com", key, prefix)
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -8699,7 +8699,7 @@ func TestPatchMessagePartnerNotOwner(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 66666, otherID)
 
 	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Offer", 55.9533, -3.1883)
-	key := insertTestPartnerKeyMsg(t, prefix, "test.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 
 	// Try to edit as a different user (not the message owner).
 	body := map[string]interface{}{
@@ -8707,7 +8707,7 @@ func TestPatchMessagePartnerNotOwner(t *testing.T) {
 		"subject": "Should Not Work",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=66666&email=%s@test.com", key, prefix+"_other")
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=66666&email=%s@user.trashnothing.com", key, prefix+"_other")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -8730,7 +8730,7 @@ func TestPatchMessagePartnerLatLng(t *testing.T) {
 
 	// Create message at original lat/lng.
 	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Offer", 55.9533, -3.1883)
-	key := insertTestPartnerKeyMsg(t, prefix, "test.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 
 	newLat := 56.953346
 	newLng := -2.188375
@@ -8741,7 +8741,7 @@ func TestPatchMessagePartnerLatLng(t *testing.T) {
 		"lng": newLng,
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77710&email=%s@test.com", key, prefix)
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77710&email=%s@user.trashnothing.com", key, prefix)
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10091,7 +10091,7 @@ func TestPostMessagePartnerAuthPromise(t *testing.T) {
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 77701, ownerID)
 
 	msgID := CreateTestMessage(t, ownerID, groupID, prefix+" Offer", 55.9533, -3.1883)
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{
@@ -10099,7 +10099,7 @@ func TestPostMessagePartnerAuthPromise(t *testing.T) {
 		"action": "Promise",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77701&email=%s@tn.com", key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77701&email=%s@user.trashnothing.com", key, prefix+"_owner")
 	req := httptest.NewRequest("POST", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10123,7 +10123,7 @@ func TestPostMessagePartnerAuthByTnPostid(t *testing.T) {
 	tnpostid := fmt.Sprintf("tn-%d", msgID)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", tnpostid, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// Send action with tnpostid instead of id.
@@ -10132,7 +10132,7 @@ func TestPostMessagePartnerAuthByTnPostid(t *testing.T) {
 		"action":   "Promise",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77702&email=%s@tn.com", key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message?partner=%s&tnuserid=77702&email=%s@user.trashnothing.com", key, prefix+"_owner")
 	req := httptest.NewRequest("POST", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10175,14 +10175,14 @@ func TestPatchMessageByTnPostid(t *testing.T) {
 	tnpostid := fmt.Sprintf("tn-%d", msgID)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id = ?", tnpostid, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{
 		"subject": "TN Updated Subject",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77703&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77703&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10203,14 +10203,14 @@ func TestPatchMessageByTnPostidNotFound(t *testing.T) {
 	CreateTestMembership(t, ownerID, groupID, utils.ROLE_MEMBER)
 	db.Exec("UPDATE users SET tnuserid = ? WHERE id = ?", 77704, ownerID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{
 		"subject": "Should Not Work",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/nonexistent-tn-id?partner=%s&tnuserid=77704&email=%s@tn.com", key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/nonexistent-tn-id?partner=%s&tnuserid=77704&email=%s@user.trashnothing.com", key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10248,7 +10248,7 @@ func TestPatchMessageByTnPostidUpdatesLocationFromCoordinates(t *testing.T) {
 	db.Exec("UPDATE messages SET tnpostid = ?, locationid = ?, lat = ?, lng = ? WHERE id = ?",
 		tnpostid, 1687412, 52.006292, -4.939858, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// TN edits the post with new coordinates only - no location/locationid, since TN
@@ -10258,7 +10258,7 @@ func TestPatchMessageByTnPostidUpdatesLocationFromCoordinates(t *testing.T) {
 		"lng": -3.205333,
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77705&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77705&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10294,12 +10294,12 @@ func TestPatchMessageByTnPostidUpdatesAllMessages(t *testing.T) {
 	msg2ID := CreateTestMessage(t, ownerID, group2ID, prefix+" Offer G2", 55.9533, -3.1883)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id IN (?, ?)", tnpostid, msg1ID, msg2ID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{"subject": "TN Multi Updated Subject"}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88801&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88801&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10334,7 +10334,7 @@ func TestPatchMessageByTnPostidScrapesPhotosForAllMessages(t *testing.T) {
 	msg2ID := CreateTestMessage(t, ownerID, group2ID, prefix+" Offer G2", 55.9533, -3.1883)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id IN (?, ?)", tnpostid, msg1ID, msg2ID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// Stub out the network steps so the scrape is deterministic.
@@ -10366,7 +10366,7 @@ func TestPatchMessageByTnPostidScrapesPhotosForAllMessages(t *testing.T) {
 	textbody := "I have a sofa to give away.\n\nCheck out the pictures at:\nhttps://trashnothing.com/pics/abc123\n"
 	body := map[string]interface{}{"textbody": textbody}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88811&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88811&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10399,7 +10399,7 @@ func TestPostMessageByTnPostidUpdatesAllMessages(t *testing.T) {
 	msg2ID := CreateTestMessage(t, ownerID, group2ID, "OFFER: "+prefix+" Item2", 55.9533, -3.1883)
 	db.Exec("UPDATE messages SET tnpostid = ? WHERE id IN (?, ?)", tnpostid, msg1ID, msg2ID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{
@@ -10408,7 +10408,7 @@ func TestPostMessageByTnPostidUpdatesAllMessages(t *testing.T) {
 		"outcome":  "Taken",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message?partner=%s&tnuserid=88802&email=%s@tn.com", key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message?partner=%s&tnuserid=88802&email=%s@user.trashnothing.com", key, prefix+"_owner")
 	req := httptest.NewRequest("POST", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10452,12 +10452,12 @@ func TestPatchMessageByTnPostidProtectsAllMessagesFromAIReinjection(t *testing.T
 		db.Exec("DELETE FROM messages_ai_declined WHERE msgid IN (?, ?)", msg1ID, msg2ID)
 	})
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	body := map[string]interface{}{"attachments": []uint64{}}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88803&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=88803&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10750,7 +10750,7 @@ func TestPatchMessageByTnPostid_RemovesAIPhotoWhenTextbodyHasNoPhotoLinks(t *tes
 	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods, `primary`) VALUES (?, ?, ?, 1)",
 		msgID, externalUID, `{"ai":true}`)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// PATCH with a textbody that contains no TN photo links — simulates TN user deleting their photo.
@@ -10758,7 +10758,7 @@ func TestPatchMessageByTnPostid_RemovesAIPhotoWhenTextbodyHasNoPhotoLinks(t *tes
 		"textbody": "I have a sofa to give away. No photos.",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77801&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77801&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10803,7 +10803,7 @@ func TestPatchMessageByTnPostid_RemovesAIAndScrapesTNPhotosWhenLinksPresent(t *t
 	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, externalmods, `primary`) VALUES (?, ?, ?, 1)",
 		msgID, aiExternalUID, `{"ai":true}`)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// Inject a fake TNPageFetcher that returns a stable image URL without real HTTP.
@@ -10840,7 +10840,7 @@ func TestPatchMessageByTnPostid_RemovesAIAndScrapesTNPhotosWhenLinksPresent(t *t
 		"textbody": textbody,
 	}
 	bodyBytes, _ := json.Marshal(body)
-	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77802&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	url := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77802&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", url, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10904,7 +10904,7 @@ func TestPatchMessageByTN_ChangeSignalNotWrittenUntilPhotosScraped(t *testing.T)
 	db.Exec("DELETE FROM messages_edits WHERE msgid = ?", msgID)
 	db.Exec("DELETE FROM messages_attachments WHERE msgid = ?", msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// Fake the TN fetch chain so no real HTTP happens.
@@ -10938,7 +10938,7 @@ func TestPatchMessageByTN_ChangeSignalNotWrittenUntilPhotosScraped(t *testing.T)
 
 	textbody := "Sofa for collection.\n\nCheck out the pictures at:\nhttps://trashnothing.com/pics/sigorder1\n"
 	bodyBytes, _ := json.Marshal(map[string]interface{}{"textbody": textbody})
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77804&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77804&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -10996,7 +10996,7 @@ func TestPatchMessageByTnPostid_NonAIAttachmentRemovedOnTextEdit(t *testing.T) {
 	// Insert a regular (non-AI) attachment — the one that must be removed.
 	realAttachID := CreateTestAttachment(t, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// PATCH with textbody containing no TN pic links.
@@ -11004,7 +11004,7 @@ func TestPatchMessageByTnPostid_NonAIAttachmentRemovedOnTextEdit(t *testing.T) {
 		"textbody": "Updated description with no photos.",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77803&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77803&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	req := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(req, -1)
@@ -11052,7 +11052,7 @@ func TestPatchMessageByTN_ExplicitSubjectWinsOverMsgtype(t *testing.T) {
 		db.Exec("INSERT INTO messages_items (msgid, itemid) VALUES (?, ?)", msgID, itemID)
 	}
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// PATCH with explicit subject AND msgtype — the explicit subject must win.
@@ -11062,7 +11062,7 @@ func TestPatchMessageByTN_ExplicitSubjectWinsOverMsgtype(t *testing.T) {
 		"msgtype": "Wanted",
 	}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77901&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77901&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	httpReq := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(httpReq, -1)
@@ -11096,7 +11096,7 @@ func TestPatchMessageByTN_EmptyTextbodyRemovesAllAttachments(t *testing.T) {
 	attach1ID := CreateTestAttachment(t, msgID)
 	attach2ID := CreateTestAttachment(t, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// PATCH with textbody="" — no pic links, TN is asserting "no photos".
@@ -11105,7 +11105,7 @@ func TestPatchMessageByTN_EmptyTextbodyRemovesAllAttachments(t *testing.T) {
 		"textbody": emptyBody,
 	}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77902&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77902&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	httpReq := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(httpReq, -1)
@@ -11144,7 +11144,7 @@ func TestPatchMessageByTN_NewPicLinkReplacesOldAttachments(t *testing.T) {
 	oldAttach1 := CreateTestAttachment(t, msgID)
 	oldAttach2 := CreateTestAttachment(t, msgID)
 
-	key := insertTestPartnerKeyMsg(t, prefix, "tn.com")
+	key := insertTestPartnerKeyMsg(t, prefix, "user.trashnothing.com")
 	defer db.Exec("DELETE FROM partners_keys WHERE partner = ?", prefix+"_partner")
 
 	// Inject fake fetchers so we don't do real HTTP.
@@ -11177,7 +11177,7 @@ func TestPatchMessageByTN_NewPicLinkReplacesOldAttachments(t *testing.T) {
 		"textbody": textbody,
 	}
 	bodyBytes, _ := json.Marshal(body)
-	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77903&email=%s@tn.com", tnpostid, key, prefix+"_owner")
+	reqURL := fmt.Sprintf("/api/message/tn/%s?partner=%s&tnuserid=77903&email=%s@user.trashnothing.com", tnpostid, key, prefix+"_owner")
 	httpReq := httptest.NewRequest("PATCH", reqURL, bytes.NewBuffer(bodyBytes))
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := getApp().Test(httpReq, -1)

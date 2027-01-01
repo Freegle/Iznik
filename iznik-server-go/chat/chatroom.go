@@ -9,6 +9,7 @@ import (
 	stdlog "log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,25 +123,39 @@ type ChatRoom struct {
 }
 
 // parseChattypes extracts chattypes from query parameters.
-// Handles array format (?chattypes[]=X&chattypes[]=Y) and single value.
+// Handles array format (?chattypes[]=X&chattypes[]=Y) and single value. Only known chat types are
+// kept, each once, because every one adds arms to the list query.
 func parseChattypes(c *fiber.Ctx) []string {
+	var raw []string
+
 	// Try array format first (chattypes[]=X&chattypes[]=Y)
 	vals := c.Context().QueryArgs().PeekMulti("chattypes[]")
 	if len(vals) > 0 {
-		result := make([]string, len(vals))
-		for i, v := range vals {
-			result[i] = string(v)
+		for _, v := range vals {
+			raw = append(raw, string(v))
 		}
-		return result
+	} else if ct := c.Query("chattypes", ""); ct != "" {
+		// Single value or comma-separated
+		raw = strings.Split(ct, ",")
+	} else {
+		return []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD}
 	}
 
-	// Try single value or comma-separated
-	ct := c.Query("chattypes", "")
-	if ct != "" {
-		return strings.Split(ct, ",")
+	return knownChattypes(raw)
+}
+
+func knownChattypes(raw []string) []string {
+	result := []string{}
+	for _, v := range raw {
+		switch v {
+		case utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD, utils.CHAT_TYPE_MOD2MOD, utils.CHAT_TYPE_GROUP:
+			if !slices.Contains(result, v) {
+				result = append(result, v)
+			}
+		}
 	}
 
-	return []string{utils.CHAT_TYPE_USER2USER, utils.CHAT_TYPE_USER2MOD}
+	return result
 }
 
 // =============================================================================
@@ -927,7 +942,23 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 	}
 
 	if search != "" {
-		searchLike := "%" + search + "%"
+		searchLike := "%" + utils.EscapeLike(search) + "%"
+
+		// Members find a chat by the other person's name. Matching their email addresses as well
+		// is for volunteers, who can see addresses anyway; to anyone else it would reveal them.
+		nameOrEmail := "AND users.fullname LIKE ? "
+		emailJoin2, emailJoin1 := "", ""
+		if user.IsModOfAnyGroup(myid) {
+			nameOrEmail = "AND (users.fullname LIKE ? OR users_emails.email LIKE ?) "
+			emailJoin2 = "LEFT JOIN users_emails ON users_emails.userid = user2 "
+			emailJoin1 = "LEFT JOIN users_emails ON users_emails.userid = user1 "
+		}
+		nameOrEmailParams := func() []interface{} {
+			if emailJoin1 != "" {
+				return []interface{}{searchLike, searchLike}
+			}
+			return []interface{}{searchLike}
+		}
 
 		for _, ct := range chattypes {
 			switch ct {
@@ -950,10 +981,11 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 						atts+", c1.status, NULL AS lasttype FROM chat_rooms "+
 						"LEFT JOIN chat_roster c1 ON c1.userid = ? AND chat_rooms.id = c1.chatid "+
 						"INNER JOIN users ON users.id = user2 "+
-						"LEFT JOIN users_emails ON users_emails.userid = user2 "+
+						emailJoin2+
 						"WHERE user1 = ? AND user1 != user2 AND chattype = ? "+onlyChatq+" "+
-						"AND (users.fullname LIKE ? OR users_emails.email LIKE ?) ")
-				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, searchLike, searchLike)
+						nameOrEmail)
+				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER)
+				params = append(params, nameOrEmailParams()...)
 
 				// Search User2User chats where user is user2 — by message content/subject.
 				unions = append(unions,
@@ -975,10 +1007,11 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 						"LEFT JOIN chat_roster c1 ON c1.userid = ? AND chat_rooms.id = c1.chatid "+
 						"LEFT JOIN chat_roster c2 ON c2.userid = user1 AND chat_rooms.id = c2.chatid "+
 						"INNER JOIN users ON users.id = user1 "+
-						"LEFT JOIN users_emails ON users_emails.userid = user1 "+
+						emailJoin1+
 						"WHERE user2 = ? AND user1 != user2 AND chattype = ? "+onlyChatq+" "+
-						"AND (users.fullname LIKE ? OR users_emails.email LIKE ?) ")
-				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER, searchLike, searchLike)
+						nameOrEmail)
+				params = append(params, myid, myid, utils.CHAT_TYPE_USER2USER)
+				params = append(params, nameOrEmailParams()...)
 
 			case utils.CHAT_TYPE_USER2MOD:
 				if memberOnly {
@@ -1102,10 +1135,15 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 		return r
 	}
 
-	sql := "SELECT MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
+	// Every chat list is capped, because a search over a member with many chats can be slow. A query
+	// that hits the cap comes back empty, so the error is logged.
+	sql := "SELECT /*+ MAX_EXECUTION_TIME(20000) */ MAX(t.search) AS search, t.otheruid, t.nameshort, t.namefull, t.firstname, t.lastname, t.fullname, t.otherdeleted, t.id, t.chattype, t.groupid, t.user1, t.user2, t.latestmessage, t.status, t.lasttype FROM (" + strings.Join(unions, " UNION ") + ") t GROUP BY t.id ORDER BY t.latestmessage DESC"
 
 	db := database.DBConn
-	db.Raw(sql, params...).Scan(&chats)
+	// keep-raw: a UNION of hand-built chat queries with an optimizer hint, which GORM will not render.
+	if err := db.Raw(sql, params...).Scan(&chats).Error; err != nil {
+		stdlog.Printf("Chat list for user %d failed: %v", myid, err)
+	}
 
 	// We hide the "-gxxx" part of names, which will almost always be for TN members.
 	tnre := regexp.MustCompile(utils.TN_REGEXP)
@@ -1241,7 +1279,7 @@ func listChats(myid uint64, chattypes []string, start string, u2uStart string, s
 				"EXISTS(SELECT 1 FROM chat_messages cmv WHERE cmv.chatid = chat_rooms.id AND " +
 				"  (cmv.userid = ? OR (cmv.reviewrequired = 0 AND cmv.reviewrejected = 0 AND " +
 				"   NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr2 WHERE rhr2.chatmsgid = cmv.id AND rhr2.status <> 'released')))) AS hasvisiblemsg, " +
-				"rcm.* " +
+				"rcm.id AS lastmsg, rcm.message AS chatmsg, rcm.date AS lastdate, rcm.type AS chatmsgtype " +
 				ChatRoomListFrom(idlist)
 
 			// The extra trailing myid feeds the hasvisiblemsg "own messages always count"
@@ -1517,6 +1555,13 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 		return fiber.NewError(fiber.StatusForbidden, "Not a member of this chat")
 	}
 
+	// A nudge is mailed to the other member without review, so none is written for somebody on
+	// the spammer list, into a chat either side has blocked, or while the sender's own message is
+	// still waiting for review there. The answer is the same as for a nudge that was sent.
+	if nudgeNotDelivered(db, myid, chatid) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": 0})
+	}
+
 	// Check last message - only create nudge if it's not already a nudge from this user
 	type lastMsg struct {
 		Type   string
@@ -1592,6 +1637,22 @@ func handleNudge(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
 	})
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newId})
+}
+
+func nudgeNotDelivered(db *gorm.DB, myid uint64, chatid uint64) bool {
+	if user.IsListedSpammer(myid) {
+		return true
+	}
+
+	var blocked int64
+	db.Table("chat_roster").Where("chatid = ? AND status = ?", chatid, utils.CHAT_STATUS_BLOCKED).Count(&blocked)
+	if blocked > 0 {
+		return true
+	}
+
+	var held int64
+	db.Table("chat_messages").Where("chatid = ? AND userid = ? AND reviewrequired = 1 AND reviewrejected = 0", chatid, myid).Count(&held)
+	return held > 0
 }
 
 func handleTyping(c *fiber.Ctx, db *gorm.DB, myid uint64, chatid uint64) error {
@@ -1750,9 +1811,15 @@ func handleRosterUpdate(c *fiber.Ctx, db *gorm.DB, myid uint64, req ChatRoomPost
 			Update("seenbyall", gorm.Expr("1"))
 	}
 
-	// Get updated roster
+	// Get updated roster. The whole roster says which volunteers are on the chat and whether
+	// somebody has blocked it, so only the community's moderators and Support see all of it;
+	// anyone else gets their own row.
 	var roster []RosterEntry
-	db.Table("chat_roster").Select("userid, status").Where("chatid = ?", req.ID).Scan(&roster)
+	rq := db.Table("chat_roster").Select("userid, status").Where("chatid = ?", req.ID)
+	if !auth.IsModOfGroup(myid, room.Groupid) {
+		rq = rq.Where("userid = ?", myid)
+	}
+	rq.Scan(&roster)
 
 	// Get unseen count — only count messages from the last CHAT_ACTIVE_LIMIT days (V1 parity: ACTIVELIM).
 	activeSince := time.Now().AddDate(0, 0, -utils.CHAT_ACTIVE_LIMIT).Format("2006-01-02")
@@ -2066,6 +2133,52 @@ func countUnseenMT(c *fiber.Ctx, myid uint64, chattypes []string) error {
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "count": count})
 }
 
+// ModeratorUser2ModChatIDs returns the member-to-volunteers chats that myid can see and has not closed: every one in
+// the communities they moderate, and their own in the communities where they are an ordinary member. activeOnly leaves
+// out the communities where they are a backup volunteer.
+//
+// The communities are found first and given to the chat query as values. MySQL can then go straight to each one's
+// recent chats in the (groupid, latestmessage, chattype) index. If the chat query joins memberships itself, MySQL reads
+// either every community's recent chats or the whole history of the volunteer's communities.
+func ModeratorUser2ModChatIDs(db *gorm.DB, myid uint64, activeOnly bool, activeSince string) []uint64 {
+	var memberships []struct {
+		Groupid uint64
+		Role    string
+	}
+	mine := db.Table("memberships").Select("groupid, role").Where("userid = ?", myid)
+	if activeOnly {
+		mine = mine.Where("(settings IS NULL OR LOCATE('\"active\"', settings) = 0 OR LOCATE('\"active\":1', settings) > 0)")
+	}
+	mine.Scan(&memberships)
+
+	var moderates, belongs []uint64
+	for _, m := range memberships {
+		if m.Role == utils.ROLE_MODERATOR || m.Role == utils.ROLE_OWNER {
+			moderates = append(moderates, m.Groupid)
+		} else {
+			belongs = append(belongs, m.Groupid)
+		}
+	}
+
+	openChats := func(groups []uint64) *gorm.DB {
+		return db.Table("chat_rooms").
+			Select("chat_rooms.id").
+			Joins("LEFT JOIN chat_roster ON chat_roster.userid = ? AND chat_rooms.id = chat_roster.chatid", myid).
+			Where("chat_rooms.groupid IN ?", groups).
+			Where("chat_rooms.chattype = ? AND chat_rooms.latestmessage >= ?", utils.CHAT_TYPE_USER2MOD, activeSince).
+			Where("(chat_roster.status IS NULL OR chat_roster.status != ?)", utils.CHAT_STATUS_CLOSED)
+	}
+
+	var ids, own []uint64
+	if len(moderates) > 0 {
+		openChats(moderates).Scan(&ids)
+	}
+	if len(belongs) > 0 {
+		openChats(belongs).Where("chat_rooms.user1 = ?", myid).Scan(&own)
+	}
+	return append(ids, own...)
+}
+
 // getModeratorChatIDs returns chat room IDs visible to a moderator for the given chat types.
 func getModeratorChatIDs(db *gorm.DB, myid uint64, chattypes []string, search string, age int) []uint64 {
 	activeDays := chatActiveLimitMT
@@ -2120,30 +2233,7 @@ func getModeratorChatIDs(db *gorm.DB, myid uint64, chattypes []string, search st
 
 		case utils.CHAT_TYPE_USER2MOD:
 			// User2Mod chats on modtools are not subject to the count query filter.
-			//
-			// Same
-			// activeq toggle as the MOD2MOD branch above - 2 possible rendered
-			// forms, both proven by the retired ormharness (shapes.json /
-			// TestTier3Shapes_e99680f74b2e, removed in d22ba1d6c). The WHERE
-			// is built as a single string and passed to ONE Where() call: GORM's
-			// clause.Where wraps any fragment containing "AND"/"OR" in an extra
-			// paren pair once there is more than one Where expression to
-			// combine (clause/where.go buildExprs), which would diverge from
-			// the golden.
-			user2modWhere := "memberships.userid = ? AND (memberships.role IN (?, ?) OR chat_rooms.user1 = ?)"
-			user2modArgs := []interface{}{myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER, myid}
-			if search == "" {
-				user2modWhere += " AND (memberships.settings IS NULL OR LOCATE('\"active\"', memberships.settings) = 0 OR LOCATE('\"active\":1', memberships.settings) > 0)"
-			}
-			user2modWhere += " AND chat_rooms.chattype = ? AND (chat_roster.status IS NULL OR chat_roster.status != ?) AND chat_rooms.latestmessage >= ?"
-			user2modArgs = append(user2modArgs, utils.CHAT_TYPE_USER2MOD, utils.CHAT_STATUS_CLOSED, activeSince)
-
-			inner := db.Table("chat_rooms").
-				Select("chat_rooms.id").
-				Joins("INNER JOIN memberships ON chat_rooms.groupid = memberships.groupid").
-				Joins("LEFT JOIN chat_roster ON chat_roster.userid = ? AND chat_rooms.id = chat_roster.chatid", myid).
-				Where(user2modWhere, user2modArgs...)
-			db.Table("(?) AS combined", inner).Select("DISTINCT id").Scan(&ids)
+			ids = ModeratorUser2ModChatIDs(db, myid, search == "", activeSince)
 		}
 
 		allIDs = append(allIDs, ids...)
@@ -2240,11 +2330,10 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 // assumed.
 //
 // That property: every join here yields AT MOST ONE row per chat room. `groups`, `users` and
-// `messages` join on their primary keys; i1, i2, i3 and the latest-message join each match a
-// primary key against a scalar (SELECT ... ORDER BY ... LIMIT 1); and rcm is a derived table cut
-// to rn = 1 per chatid. Nothing can fan out, which is why the select list above runs without
-// DISTINCT. TestChatRoomListJoinsYieldOneRowPerRoom stacks extra rows on every one of those
-// tables and checks the row count does not move.
+// `messages` join on their primary keys; i1, i2, i3, the latest-message join and rcm each match a
+// primary key against a scalar (SELECT ... ORDER BY ... LIMIT 1). Nothing can fan out, which is
+// why the select list above runs without DISTINCT. TestChatRoomListJoinsYieldOneRowPerRoom stacks
+// extra rows on every one of those tables and checks the row count does not move.
 //
 // It used to carry SELECT DISTINCT. The keyword removed nothing - it cannot, given the joins -
 // but it bought a temporary table and a sort of ~20 wide columns, including two JSON_EXTRACTs
@@ -2254,8 +2343,8 @@ func getChatName(db *gorm.DB, chattype string, groupid uint64, user1 uint64, use
 //
 // Binds three parameters, all the viewer's own id, in this order:
 //  1. the latest-deliverable-message join - "... OR it is my own message"
-//  2. the rcm snippet CTE - the same "or my own message" arm
-//  3. the rcm snippet CTE - its trailing "OR userid = ?"
+//  2. the rcm snippet join - the same "or my own message" arm
+//  3. the rcm snippet join - its trailing "OR userid = ?"
 func ChatRoomListFrom(idlist string) string {
 	return "FROM chat_rooms " +
 		"LEFT JOIN `groups` ON groups.id = chat_rooms.groupid " +
@@ -2268,17 +2357,28 @@ func ChatRoomListFrom(idlist string) string {
 		"LEFT JOIN users_images i1 ON i1.id = (SELECT id FROM users_images WHERE userid = u1.id ORDER BY id DESC LIMIT 1) " +
 		"LEFT JOIN users_images i2 ON i2.id = (SELECT id FROM users_images WHERE userid = u2.id ORDER BY id DESC LIMIT 1) " +
 		"LEFT JOIN groups_images i3 ON i3.id = (SELECT id FROM groups_images WHERE groupid = chat_rooms.groupid ORDER BY id DESC LIMIT 1) " +
-		"LEFT JOIN chat_messages ON chat_messages.id = " +
-		"  (SELECT id FROM chat_messages WHERE chat_messages.chatid = chat_rooms.id AND reviewrequired = 0 AND reviewrejected = 0 AND (processingsuccessful = 1 OR chat_messages.userid = ?) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released') ORDER BY chat_messages.id DESC LIMIT 1) " +
+		"LEFT JOIN chat_messages ON chat_messages.id = " + newestMessageInRoom(deliverableSQL) +
 		"LEFT JOIN messages ON messages.id = chat_messages.refmsgid " +
-		"LEFT JOIN (WITH cm AS (SELECT chat_messages.id AS lastmsg, chat_messages.chatid, chat_messages.message AS chatmsg," +
-		" chat_messages.date AS lastdate, chat_messages.type AS chatmsgtype, ROW_NUMBER() OVER (PARTITION BY chatid ORDER BY id DESC) AS rn " +
-		// Rippling held-reply gate inside the deliverable branch: a held reply must not be the
-		// poster's snippet/preview. The trailing `OR userid = ?` still lets the sender see their
-		// own message, matching FetchChatMessages. Param-free (correlates on chat_messages.id).
-		" FROM chat_messages WHERE chatid IN " + idlist + " AND (reviewrequired = 0 AND reviewrejected = 0 AND (processingsuccessful = 1 OR chat_messages.userid = ?) AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = chat_messages.id AND rhr.status <> 'released') OR userid = ?)) " +
-		"  SELECT * FROM cm WHERE rn = 1) rcm ON rcm.chatid = chat_rooms.id " +
+		// The trailing `OR cm.userid = ?` still lets the sender see their own message in the snippet,
+		// matching FetchChatMessages.
+		"LEFT JOIN chat_messages rcm ON rcm.id = " + newestMessageInRoom(deliverableSQL+" OR cm.userid = ?") +
 		"WHERE chat_rooms.id IN " + idlist
+}
+
+// deliverableSQL is the test for whether the viewer may see the chat message cm. A reply held because the post
+// has not yet rippled to the replier's area must not be the poster's snippet. Binds the viewer's id.
+const deliverableSQL = "cm.reviewrequired = 0 AND cm.reviewrejected = 0 AND (cm.processingsuccessful = 1 OR cm.userid = ?) " +
+	"AND NOT EXISTS (SELECT 1 FROM rippling_held_replies rhr WHERE rhr.chatmsgid = cm.id AND rhr.status <> 'released')"
+
+// newestMessageInRoom is a subquery for the id of the newest message in chat_rooms.id that meets where.
+//
+// The chatid in the ORDER BY looks pointless, as there is only one, but with it MySQL can walk the
+// chatmax index (chatid, id, ...) back from the end and stop at the first match. Ordered by id alone,
+// or left to choose another index, it reads every message in the room and sorts them, on each poll:
+// 730ms on production for a member whose chats with volunteers go back to 2021, and 12ms this way.
+func newestMessageInRoom(where string) string {
+	return "(SELECT cm.id FROM chat_messages cm FORCE INDEX (chatmax) WHERE cm.chatid = chat_rooms.id AND (" + where + ") " +
+		"ORDER BY cm.chatid DESC, cm.id DESC LIMIT 1) "
 }
 
 // ensureRosterRow gives a chat participant a roster row if they have none. The

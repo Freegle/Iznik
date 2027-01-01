@@ -112,6 +112,10 @@ The store self-maintains (see `data/community-news-sources/README.md`):
   `source_discovery_days`, default 90), the model is asked for new local sources;
   each candidate URL is fetched to verify it's live before being appended.
 
+Links: an item is kept only when its link is a page the run's web search returned,
+or is on the site of one of the area's curated sources. Anything else is left out
+and logged, because items are published as Freegle.
+
 Matching: an area uses a place file if the area's group short-names intersect the
 file's `groups`, or the place name appears in the area name.
 
@@ -160,6 +164,8 @@ All the sending/posting commands take `--dry-run`.
   CLI (the batch image bundles it). `claude_bin` (`COMMUNITY_NEWS_CLAUDE_BIN`) and
   `claude_config_dir` (`COMMUNITY_NEWS_CLAUDE_CONFIG_DIR`, blank => a clean per-run
   temp dir) tune that path.
+  The CLI runs in that directory, with its file and shell tools refused, so it has
+  only the web to read.
 - `model` (`COMMUNITY_NEWS_MODEL`, default `claude-opus-4-8`).
 - `system_user_email` (`COMMUNITY_NEWS_SYSTEM_USER_EMAIL`, default the noreply
   address) — the "Freegle" account ChitChat posts are attributed to.

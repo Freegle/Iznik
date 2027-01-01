@@ -50,8 +50,8 @@ async function verifyModerator(req, fetchImpl = fetch) {
         ? AbortSignal.timeout(VERIFY_TIMEOUT_MS)
         : undefined
     resp = await fetchImpl(
-      `${FREEGLE_API_URL}/api/session?jwt=${encodeURIComponent(jwt)}`,
-      { headers: { Accept: 'application/json' }, signal }
+      `${FREEGLE_API_URL}/api/session`,
+      { headers: { Accept: 'application/json', Authorization: jwt }, signal }
     )
   } catch (e) {
     console.error('[Auth] session verification request failed:', e.message)
@@ -75,6 +75,21 @@ async function verifyModerator(req, fetchImpl = fetch) {
     return null
   }
   return { role, id: Number(me.id) || 0, email: me.email || '' }
+}
+
+/**
+ * Express middleware: refuse anyone who is not Support or Admin, before the body is read, and keep
+ * the caller in req.mod for the handler.
+ */
+function moderatorGate(verify = verifyModerator) {
+  return async (req, res, next) => {
+    const mod = await verify(req)
+    if (!mod) {
+      return res.status(403).json({ error: 'FORBIDDEN', message: 'Support or Admin authentication required.' })
+    }
+    req.mod = mod
+    next()
+  }
 }
 
 /**
@@ -140,6 +155,7 @@ function preferSubscriptionToken() {
 
 module.exports = {
   verifyModerator,
+  moderatorGate,
   extractJWT,
   driverMode,
   preferSubscriptionToken,

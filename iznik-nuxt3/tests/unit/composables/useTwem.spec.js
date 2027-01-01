@@ -34,6 +34,25 @@ describe('useTwem', () => {
       expect(result).toContain(' end')
     })
 
+    it('decodes keycaps and sequences joined with a zero width joiner', () => {
+      expect(twem('\\\\u23-fe0f-20e3\\\\u')).toBe('#\ufe0f\u20e3')
+      expect(twem('\\\\u1f468-200d-1f469\\\\u')).toBe(
+        '\u{1f468}\u200d\u{1f469}'
+      )
+    })
+
+    it.each([
+      ['plain letters', '\\\\u68-74-74-70\\\\u'],
+      ['a digit on its own', '\\\\u31\\\\u'],
+      ['a number far too long', '\\\\uffffffffffffffffffff\\\\u'],
+      ['a value past the last code point', '\\\\u110000\\\\u'],
+      ['half of a surrogate pair', '\\\\ud800\\\\u'],
+      ['something that is not hex', '\\\\u1f600-zz\\\\u'],
+    ])('leaves %s as written', (_, escape) => {
+      const text = `see ${escape} now`
+      expect(twem(text)).toBe(text)
+    })
+
     it('round-trips with untwem', () => {
       const original = 'hello 😀 world'
       const escaped = untwem(original)

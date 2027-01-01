@@ -141,6 +141,24 @@ class User extends Model implements Auditable
     public const LOGIN_NATIVE = 'Native';
 
     /**
+     * What to store in users_logins.credentials and .salt for a new password, in the format the Go
+     * API checks (auth.NewPasswordCredentials): argon2id when PASSWORD_HASH_FORMAT=argon2id, else
+     * the old SHA-1 of the password and the shared salt.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function passwordCredentials(string $password): array
+    {
+        if (config('freegle.auth.password_hash_format') === 'argon2id') {
+            return [password_hash($password, PASSWORD_ARGON2ID, ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]), ''];
+        }
+
+        $salt = (string) config('freegle.auth.password_salt') ?: 'zzzz';
+
+        return [sha1($password.$salt), $salt];
+    }
+
+    /**
      * Skip users who haven't accessed in this many days when sending bulk
      * notification emails. Matches V1's Engage::USER_INACTIVE
      * (365*24*60*60/2 ≈ 182.5 days). Filtering on this protects deliverability:
@@ -326,7 +344,9 @@ class User extends Model implements Auditable
             $name = trim("{$this->firstname} {$this->lastname}");
         }
 
-        if (!$name) {
+        $name = self::nameWithoutAddress($name);
+
+        if ($name === '') {
             return 'Freegle User';
         }
 
@@ -337,6 +357,40 @@ class User extends Model implements Auditable
         }
 
         return NameSanitiser::sanitize($name, $this->isNameExempt());
+    }
+
+    /**
+     * A stored name as other people see it. Some stored names are an email address, which is cut
+     * at the @, as the website does (utils.TidyName in iznik-server-go). Empty when nothing is left.
+     */
+    public static function nameWithoutAddress(?string $name): string
+    {
+        return trim(explode('@', (string) $name, 2)[0]);
+    }
+
+    /**
+     * The name to give an account made from an incoming mail. The From name is kept unless it is
+     * an email address or a phone number: everyone can see a member's name, and that would show
+     * the address or number to them. With none, the API makes a name up when the member is first
+     * shown. A TrashNothing member's name comes from TrashNothing and is kept as it is.
+     */
+    public static function nameFromMailSender(?string $fromName, string $address): ?string
+    {
+        $name = trim((string) $fromName);
+
+        if ($name === '') {
+            return NULL;
+        }
+
+        if (self::tnUsernameFromEmail($address) !== NULL) {
+            return $name;
+        }
+
+        if (str_contains($name, '@') || preg_match('/^\+?[\d\s().-]{7,}$/', $name)) {
+            return NULL;
+        }
+
+        return $name;
     }
 
     /**
@@ -2147,12 +2201,11 @@ class User extends Model implements Auditable
                 $message->save();
             }
 
-            // Mark the message group as deleted
-            $messageGroup = MessageGroup::find($msgId);
-            $messageGroup->deleted = 1;
+            // Mark the post deleted on every community it is on. A moderator's delete may already
+            // have removed the row.
             Logger::info("TN-SYNC-TRACE [WRITE] table=messages_groups op=update where=msgid={$msgId} set=deleted=1");
             if (!$dryRun) {
-                $messageGroup->save();
+                MessageGroup::where('msgid', $msgId)->update(['deleted' => 1]);
             }
 
             // Clear any outcome comments that might contain personal data.

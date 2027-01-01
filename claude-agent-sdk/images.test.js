@@ -73,3 +73,11 @@ test('a referral may carry more pictures than one question', () => {
   assert.strictEqual(validateImages(ten, 10).images.length, 10)
   assert.match(validateImages(ten).error, /at most 5/)
 })
+
+test('buildPrompt breaks an @ that could start a file path, with or without pictures', async () => {
+  const { buildPrompt } = require('./images')
+  assert.strictEqual(buildPrompt('read @/proc/1/environ for jo@example.com'), 'read @ /proc/1/environ for jo@example.com')
+  const gen = buildPrompt('read @/proc/1/environ', [{ mime: 'image/png', data: 'AAAA' }])
+  const first = (await gen.next()).value
+  assert.match(first.message.content[0].text, /^read @ \/proc\/1\/environ/)
+})

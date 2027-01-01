@@ -187,11 +187,17 @@ class BackgroundEmailIntegrationTest extends TestCase
         $this->assertNotNull($email1, 'User 1 should have a preferred email');
         $this->assertNotNull($email2, 'User 2 should have a preferred email');
 
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $user1->id,
+            'user2' => $user2->id,
+            'offeredby' => $user1->id,
+            'secret' => 'testmergesecret',
+        ]);
+
         $taskId = DB::table('background_tasks')->insertGetId([
             'task_type' => 'email_merge',
             'data' => json_encode([
-                'merge_id' => 99999,
-                'uid' => 'testmergeuid',
+                'merge_id' => $mergeId,
                 'user1' => $user1->id,
                 'user2' => $user2->id,
             ]),
@@ -216,8 +222,12 @@ class BackgroundEmailIntegrationTest extends TestCase
 
         $parsed = parse_url($foundUrl);
         parse_str($parsed['query'] ?? '', $params);
-        $this->assertEquals('99999', $params['id'] ?? NULL, 'Merge URL should have correct merge ID');
-        $this->assertEquals('testmergeuid', $params['uid'] ?? NULL, 'Merge URL should have correct uid');
+        $this->assertEquals((string) $mergeId, $params['id'] ?? NULL, 'Merge URL should have correct merge ID');
+        // The email is to one of the two accounts, and its link carries that account's own key.
+        $this->assertContains($params['uid'] ?? NULL, [
+            \App\Services\Merge\MergeOfferKeys::key('testmergesecret', $mergeId, (string) $user1->id),
+            \App\Services\Merge\MergeOfferKeys::key('testmergesecret', $mergeId, (string) $user2->id),
+        ], 'Merge URL should carry the account key, not the offer secret');
 
     }
 }

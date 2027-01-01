@@ -377,11 +377,55 @@ describe('auth store', () => {
       expect(store.userlist.length).toBeLessThanOrEqual(10)
     })
 
-    it('calls session.related when multiple users', async () => {
-      await store.addRelatedUser(1)
+    it('tells the server about each account, with the proof it was signed in here', async () => {
+      await store.addRelatedUser(1, 'proof-1')
       expect(mockRelated).not.toHaveBeenCalled()
+      await store.addRelatedUser(2, 'proof-2')
+      expect(mockRelated).toHaveBeenCalledWith([
+        { id: 2, proof: 'proof-2' },
+        { id: 1, proof: 'proof-1' },
+      ])
+
+      // Every session fetch comes through here, so say it once only.
+      await store.addRelatedUser(2, 'proof-2')
+      await store.addRelatedUser(1, 'proof-1')
+      expect(mockRelated).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves out an account it has no proof for, until that account signs in again', async () => {
+      // A list kept from before the server gave out proofs.
+      store.userlist = [1]
+      await store.addRelatedUser(2, 'proof-2')
+      expect(mockRelated).not.toHaveBeenCalled()
+
+      await store.addRelatedUser(1, 'proof-1')
+      expect(mockRelated).toHaveBeenCalledWith([
+        { id: 2, proof: 'proof-2' },
+        { id: 1, proof: 'proof-1' },
+      ])
+      expect(store.userlist).toHaveLength(2)
+    })
+
+    it('says nothing when the server gives no proof', async () => {
+      await store.addRelatedUser(1)
       await store.addRelatedUser(2)
-      expect(mockRelated).toHaveBeenCalledWith([2, 1])
+      expect(store.userlist).toEqual([2, 1])
+      expect(mockRelated).not.toHaveBeenCalled()
+    })
+
+    it('forgets the proof of an account that drops off the list', async () => {
+      for (let i = 1; i <= 11; i++) {
+        await store.addRelatedUser(i, `proof-${i}`)
+      }
+      expect(store.userlist).not.toContain(1)
+      expect(Object.keys(store.signInProofs)).toHaveLength(10)
+      expect(store.signInProofs[1]).toBeUndefined()
+    })
+
+    it('recovers when the proofs come back from storage empty', async () => {
+      store.signInProofs = null
+      await store.addRelatedUser(5, 'proof-5')
+      expect(store.signInProofs).toEqual({ 5: 'proof-5' })
     })
 
     it('ignores falsy id', async () => {
@@ -402,9 +446,10 @@ describe('auth store', () => {
 
   describe('clearRelated', () => {
     it('empties the userlist', async () => {
-      await store.addRelatedUser(1)
+      await store.addRelatedUser(1, 'proof-1')
       store.clearRelated()
       expect(store.userlist).toHaveLength(0)
+      expect(store.signInProofs).toEqual({})
     })
   })
 
@@ -1046,6 +1091,31 @@ describe('auth store', () => {
 
       expect(mockRestoreSession).toHaveBeenCalled()
       expect(store.user.id).toBe(7)
+    })
+  })
+
+  describe('logout sends the push token of this phone', () => {
+    afterEach(() => {
+      mockMobileStore.isApp = false
+      mockMobileStore.mobilePushId = null
+    })
+
+    it('sends the token from the app, so this phone stops getting the notifications', async () => {
+      mockMobileStore.isApp = true
+      mockMobileStore.mobilePushId = 'phone-token'
+
+      await store.logout()
+
+      expect(mockLogout).toHaveBeenCalledWith('phone-token')
+    })
+
+    it('sends no token from a browser', async () => {
+      mockMobileStore.isApp = false
+      mockMobileStore.mobilePushId = 'phone-token'
+
+      await store.logout()
+
+      expect(mockLogout).toHaveBeenCalledWith(null)
     })
   })
 

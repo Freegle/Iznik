@@ -9,4 +9,5 @@ Wants=network-online.target
 Type=oneshot
 Nice=10
 ExecStart=/var/www/FreegleDocker/scripts/maintenance/freegle-map-file
-TimeoutStartSec=2h
+# About an hour to make it, up to two waiting for enough memory to spare, and room for slow fetching.
+TimeoutStartSec=6h

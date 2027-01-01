@@ -256,6 +256,23 @@ describe('useReachDistance density-aware maximum', () => {
     expect(saved.browseMaxDistance).toBe(7.4)
   })
 
+  it.each([
+    ['the answer has no cap', () => mockFetchNear.mockResolvedValue({})],
+    ['the lookup fails', () => mockFetchNear.mockRejectedValue(new Error())],
+  ])('keeps a saved position above the flat cap when %s', async (_, answer) => {
+    answer()
+    mockMe.value.settings = { browseMaxMinutes: 45, browseMaxDistance: 30 }
+    const { loadCap } = useReachDistance()
+
+    await loadCap()
+
+    expect(mockSaveAndGet).not.toHaveBeenCalled()
+    expect(mockMe.value.settings).toEqual({
+      browseMaxMinutes: 45,
+      browseMaxDistance: 30,
+    })
+  })
+
   it('leaves a saved position inside the new cap alone', async () => {
     mockMe.value.settings = { browseMaxMinutes: 15, browseMaxDistance: 6 }
     mockFetchNear.mockResolvedValue({ cap_minutes: 45, density_band: 'sparse' })

@@ -62,7 +62,6 @@ import UserSearchAPI from './UserSearchAPI.js'
 import UxAPI from './UxAPI.js'
 import UxExperimentsAPI from './UxExperimentsAPI.js'
 import UxSurveysAPI from './UxSurveysAPI.js'
-import VisualiseAPI from './VisualiseAPI.js'
 import VolunteeringAPI from './VolunteeringAPI.js'
 
 export default (config) => {
@@ -122,7 +121,6 @@ export default (config) => {
     ux: new UxAPI(options),
     uxexperiments: new UxExperimentsAPI(options),
     uxsurveys: new UxSurveysAPI(options),
-    visualise: new VisualiseAPI(options),
     volunteering: new VolunteeringAPI(options),
   }
 }

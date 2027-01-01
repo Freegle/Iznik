@@ -12,6 +12,7 @@ import (
 
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/user"
+	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -264,6 +265,13 @@ func CreateTryst(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "No chat exists between these users")
 	}
 
+	// A handover is mailed to both members, so none is arranged by somebody on the spammer list,
+	// between two members either of whom has blocked their chat, or beyond a few future ones for
+	// the pair. The answer is the same as when nothing is arranged.
+	if trystNotAllowed(db, myid, req.User1, req.User2, req.Arrangedfor) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": 0})
+	}
+
 	// BUG FIX + ORM migration site 938d9dc56c71. Changing the SQL text would
 	// rehash this to b0e6f29b54bd, but that id describes a fixed-but-still-raw
 	// statement that never existed in any committed tree (the fix and the
@@ -309,6 +317,34 @@ func CreateTryst(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{"ret": 0, "status": "Success", "id": newID})
+}
+
+// maxFutureTrystsPerPair is how many handovers two members can have arranged ahead at once.
+const maxFutureTrystsPerPair = 3
+
+func trystNotAllowed(db *gorm.DB, myid, user1, user2 uint64, arrangedfor string) bool {
+	if user.IsListedSpammer(myid) {
+		return true
+	}
+
+	var blocked int64
+	db.Table("chat_roster").
+		Joins("INNER JOIN chat_rooms ON chat_rooms.id = chat_roster.chatid").
+		Where("((chat_rooms.user1 = ? AND chat_rooms.user2 = ?) OR (chat_rooms.user1 = ? AND chat_rooms.user2 = ?)) AND chat_rooms.chattype = ?",
+			user1, user2, user2, user1, utils.CHAT_TYPE_USER2USER).
+		Where("chat_roster.userid IN (?, ?) AND chat_roster.status = ?", user1, user2, utils.CHAT_STATUS_BLOCKED).
+		Count(&blocked)
+	if blocked > 0 {
+		return true
+	}
+
+	// The same time again updates the existing row, so it is not counted.
+	var future int64
+	db.Table("trysts").
+		Where("((user1 = ? AND user2 = ?) OR (user1 = ? AND user2 = ?)) AND arrangedfor >= NOW() AND arrangedfor != ?",
+			user1, user2, user2, user1, arrangedfor).
+		Count(&future)
+	return future >= maxFutureTrystsPerPair
 }
 
 // PatchTryst handles PATCH /tryst to update arrangedfor.

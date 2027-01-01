@@ -2,8 +2,11 @@
 
 namespace App\Console\Commands\Queue;
 
+use App\Support\LocationBlur;
 use App\Services\AutoSplit\Crops;
 use App\Support\ClearanceSql;
+use App\Support\EmailAddressText;
+use App\Support\EmailConfirmKey;
 use App\Console\Commands\Mail\SendAdminCommand;
 use App\Console\Concerns\PreventsOverlapping;
 use App\Mail\Admin\AdminMail;
@@ -14,6 +17,7 @@ use App\Mail\Newsfeed\ChitchatReportMail;
 use App\Mail\Session\ForgotPasswordMail;
 use App\Mail\Session\LoginLinkMail;
 use App\Services\Merge\MergeOfferMailer;
+use App\Services\Merge\MergeOfferRules;
 use App\Mail\Session\UnsubscribeConfirmMail;
 use App\Mail\Session\VerifyEmailMail;
 use App\Mail\Message\ModStdMessageMail;
@@ -28,6 +32,7 @@ use App\Models\User;
 use App\Services\BlockedKeywordBackfillService;
 use App\Services\EmailSpoolerService;
 use App\Services\HousekeeperService;
+use App\Services\LoginLinkService;
 use App\Services\Lockdown\LockdownService;
 use App\Services\PostcodeRemapService;
 use App\Services\UserManagementService;
@@ -82,6 +87,13 @@ class ProcessBackgroundTasksCommand extends Command
     protected $description = 'Process background tasks queued by the Go API server';
 
     private const MAX_ATTEMPTS = 3;
+
+    /**
+     * Fields that held a whole login link in tasks queued by older versions of the API. The link is now
+     * made here when the mail is sent; a task that still has one loses it once it is done or has failed
+     * for good, because the link signs the member in.
+     */
+    private const LOGIN_LINK_FIELDS = ['reset_url', 'unsub_url'];
 
     /**
      * Email task types still processed while a lockdown holds `email` (plan
@@ -243,11 +255,11 @@ class ProcessBackgroundTasksCommand extends Command
 
                 $data = json_decode($task->data, TRUE);
 
-                $this->dispatchTask($task->task_type, $data, $pushService, $spooler, $shouldSpool);
+                $this->dispatchTask($task->task_type, $data, $pushService, $spooler, $shouldSpool, (int) $task->id);
 
                 DB::table('background_tasks')
                     ->where('id', $task->id)
-                    ->update(['processed_at' => now()]);
+                    ->update(['processed_at' => now()] + $this->withoutLoginLink($task->data));
 
                 $processed++;
             } catch (\Throwable $e) {
@@ -267,6 +279,7 @@ class ProcessBackgroundTasksCommand extends Command
 
                 if ($task->attempts + 1 >= self::MAX_ATTEMPTS) {
                     $update['failed_at'] = now();
+                    $update += $this->withoutLoginLink($task->data);
                 }
 
                 DB::table('background_tasks')
@@ -290,9 +303,11 @@ class ProcessBackgroundTasksCommand extends Command
         array $data,
         PushNotificationService $pushService,
         EmailSpoolerService $spooler,
-        bool $shouldSpool
+        bool $shouldSpool,
+        int $taskId = 0
     ): void {
         match ($taskType) {
+            BackgroundTask::TASK_BULK_INTEREST_CHANGED   => $this->handleBulkInterestChanged($taskId),
             BackgroundTask::TASK_PUSH_NOTIFY_CHAT_MESSAGE => $this->handlePushNotifyChatMessage($data, $pushService),
             BackgroundTask::TASK_PUSH_NOTIFY_GROUP_MODS  => $this->handlePushNotifyGroupMods($data, $pushService),
             BackgroundTask::TASK_EMAIL_CHITCHAT_REPORT   => $this->handleEmailChitchatReport($data, $spooler, $shouldSpool),
@@ -307,6 +322,8 @@ class ProcessBackgroundTasksCommand extends Command
             BackgroundTask::TASK_EMAIL_MESSAGE_REPLY     => $this->handleModStdMessage($taskType, $data, $pushService, $spooler, $shouldSpool),
             BackgroundTask::TASK_EMAIL_MOD_STDMSG        => $this->handleModStdMessageForMember($taskType, $data, $spooler, $shouldSpool),
             BackgroundTask::TASK_EMAIL_MERGE             => $this->handleEmailMerge($data, $spooler, $shouldSpool),
+            BackgroundTask::TASK_EMAIL_MERGE_CHECK       => $this->handleEmailMergeCheck($data, $spooler),
+            BackgroundTask::TASK_EMAIL_MERGE_DONE        => $this->handleEmailMergeDone($data, $spooler),
             BackgroundTask::TASK_EMAIL_VERIFY            => $this->handleEmailVerify($data, $spooler, $shouldSpool),
             BackgroundTask::TASK_MESSAGE_OUTCOME         => $this->handleMessageOutcome($data),
             BackgroundTask::TASK_MESSAGE_PROMISED        => $this->handleMessagePromised($data),
@@ -505,22 +522,23 @@ class ProcessBackgroundTasksCommand extends Command
         EmailSpoolerService $spooler,
         bool $shouldSpool
     ): void {
-        $required = ['user_id', 'email', 'reset_url'];
+        $required = ['user_id', 'email'];
         foreach ($required as $field) {
             if (empty($data[$field])) {
                 throw new \RuntimeException("email_forgot_password requires {$field}");
             }
         }
 
+        $resetUrl = $data['reset_url'] ?? $this->loginLink((int) $data['user_id'], '/settings', '&src=forgotpass');
+
         if (config('freegle.auth.passwordless', false)) {
             // Passwordless deployments: the same request means "send me a
-            // sign-in link". The Go API has already minted the member's u/k
-            // credentials into reset_url; keep those, but land on the page that
-            // signs them in rather than the set-a-new-password settings page.
+            // sign-in link". Keep the u/k of the reset link, but land on the page
+            // that signs them in rather than the set-a-new-password settings page.
             $mail = new LoginLinkMail(
                 userId: (int) $data['user_id'],
                 email: $data['email'],
-                loginUrl: $this->signInLinkFromResetUrl($data['reset_url']),
+                loginUrl: $this->signInLinkFromResetUrl($resetUrl),
             );
 
             $spooler->spool($mail, $data['email'], 'signin_link');
@@ -535,7 +553,7 @@ class ProcessBackgroundTasksCommand extends Command
         $mail = new ForgotPasswordMail(
             userId: (int) $data['user_id'],
             email: $data['email'],
-            resetUrl: $data['reset_url'],
+            resetUrl: $resetUrl,
         );
 
         $spooler->spool($mail, $data['email'], 'password_reset');
@@ -546,7 +564,35 @@ class ProcessBackgroundTasksCommand extends Command
     }
 
     /**
-     * Turn the Go-generated reset URL (.../settings?u=&k=&src=forgotpass) into a
+     * A link on the member's site that signs them in: <site><path>?u=<id>&k=<key><rest>. Made when the
+     * mail is sent, so the key is never stored in the task.
+     */
+    private function loginLink(int $userId, string $path, string $rest): string
+    {
+        $key = app(LoginLinkService::class)->getOrCreateKey($userId);
+
+        return rtrim((string) config('freegle.sites.user'), '/').$path.'?u='.$userId.'&k='.rawurlencode($key).$rest;
+    }
+
+    /**
+     * The data of a task without the login link an older API put in it, as a column update, or nothing
+     * when it has none.
+     *
+     * @return array<string, string>
+     */
+    private function withoutLoginLink(?string $json): array
+    {
+        $data = json_decode((string) $json, true);
+
+        if (!is_array($data) || !array_intersect_key($data, array_flip(self::LOGIN_LINK_FIELDS))) {
+            return [];
+        }
+
+        return ['data' => json_encode(array_diff_key($data, array_flip(self::LOGIN_LINK_FIELDS)))];
+    }
+
+    /**
+     * Turn the reset URL (.../settings?u=&k=&src=forgotpass) into a
      * sign-in link: the same u/k credentials on freegle.auth.login_link_path,
      * anchored to OUR configured public site rather than whatever host the API
      * baked in (that env can lag - e.g. a localhost default - and would send
@@ -576,17 +622,20 @@ class ProcessBackgroundTasksCommand extends Command
         EmailSpoolerService $spooler,
         bool $shouldSpool
     ): void {
-        $required = ['user_id', 'email', 'unsub_url'];
+        $required = ['user_id', 'email'];
         foreach ($required as $field) {
             if (empty($data[$field])) {
                 throw new \RuntimeException("email_unsubscribe requires {$field}");
             }
         }
 
+        $userId = (int) $data['user_id'];
+        $unsubUrl = $data['unsub_url'] ?? $this->loginLink($userId, "/unsubscribe/{$userId}", '&confirm=1');
+
         $mail = new UnsubscribeConfirmMail(
             userId: (int) $data['user_id'],
             email: $data['email'],
-            unsubUrl: $data['unsub_url'],
+            unsubUrl: $unsubUrl,
         );
 
         $spooler->spool($mail, $data['email'], 'unsubscribe_confirm');
@@ -786,7 +835,7 @@ class ProcessBackgroundTasksCommand extends Command
         }
 
         // Look up the mod's display name.
-        $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
+        $modName = User::nameWithoutAddress(DB::table('users')->where('id', $byUser)->value('fullname')) ?: 'A volunteer';
 
         // Look up the message subject for context.
         $messageSubject = DB::table('messages')->where('id', $msgId)->value('subject') ?? '';
@@ -938,7 +987,7 @@ class ProcessBackgroundTasksCommand extends Command
         }
 
         // Look up the mod's display name.
-        $modName = DB::table('users')->where('id', $byUser)->value('fullname') ?? 'A volunteer';
+        $modName = User::nameWithoutAddress(DB::table('users')->where('id', $byUser)->value('fullname')) ?: 'A volunteer';
 
         $mail = new ModStdMessageMail(
             modName: $modName,
@@ -1081,16 +1130,19 @@ class ProcessBackgroundTasksCommand extends Command
                 ->where('type', 'Reneged')
                 ->exists();
 
+            // The poster's own words go through the chat checks before anyone sees them; a
+            // notice with no words needs none.
+            $text = $unpromised ? null : ($messageForOthers ?: null);
             DB::table('chat_messages')->insert([
                 'chatid' => $reply->chatid,
                 'userid' => $fromUser,
-                'message' => $unpromised ? null : ($messageForOthers ?: null),
+                'message' => $text,
                 'type' => 'Completed',
                 'refmsgid' => $msgId,
                 'date' => now(),
                 'reviewrequired' => 0,
-                'processingrequired' => 0,
-                'processingsuccessful' => 1,
+                'processingrequired' => $text === null ? 0 : 1,
+                'processingsuccessful' => $text === null ? 1 : 0,
             ]);
 
             // Mark the poster as up-to-date in this chat so it doesn't appear as unread to them.
@@ -1135,6 +1187,135 @@ class ProcessBackgroundTasksCommand extends Command
             })
             ->distinct()
             ->select('chatid', 'chat_rooms.user1', 'chat_rooms.user2');
+    }
+
+    /**
+     * Tell a member, in their chat with the giver, that the giver changed what they asked for on a post
+     * with a list of items. The API queues one task per change, a minute ahead. While a later one for the
+     * same member and post is still waiting, this one hands it what the member had asked for before the
+     * first change and stops, so a run of changes makes one line. Nothing is sent if the request ended
+     * up as it was, or the member has since changed it themselves (the API drops the task then).
+     */
+    protected function handleBulkInterestChanged(int $taskId): void
+    {
+        // Read from the table, not the copy fetched with this batch of tasks: an earlier task may
+        // have handed this one its starting point since.
+        $data = json_decode((string) DB::table('background_tasks')->where('id', $taskId)->value('data'), TRUE);
+        $msgId = (int) ($data['msgid'] ?? 0);
+        $userId = (int) ($data['userid'] ?? 0);
+        $giverId = (int) ($data['giverid'] ?? 0);
+        $before = array_map('intval', (array) ($data['before'] ?? []));
+
+        if (! $msgId || ! $userId || ! $giverId) {
+            return;
+        }
+
+        $later = DB::table('background_tasks')
+            ->where('task_type', BackgroundTask::TASK_BULK_INTEREST_CHANGED)
+            ->whereNull('processed_at')
+            ->whereNull('failed_at')
+            ->where('id', '>', $taskId)
+            ->where('data->msgid', $msgId)
+            ->where('data->userid', $userId)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($later) {
+            $laterData = json_decode($later->data, TRUE);
+            $laterData['before'] = (object) $before;
+            DB::table('background_tasks')->where('id', $later->id)->update(['data' => json_encode($laterData)]);
+
+            return;
+        }
+
+        if (! DB::table('messages')->where('id', $msgId)->whereNull('deleted')->exists()) {
+            return;
+        }
+
+        $after = DB::table('messages_bulk_items_interest')
+            ->where('msgid', $msgId)
+            ->where('userid', $userId)
+            ->whereNotIn('state', ['Withdrawn', 'Rejected'])
+            ->where('quantity', '>', 0)
+            ->pluck('quantity', 'bulkitemid')
+            ->map(fn ($q) => (int) $q)
+            ->all();
+
+        $text = self::bulkInterestChangeText(
+            DB::table('messages_bulk_items')->where('msgid', $msgId)->orderBy('position')->orderBy('id')->pluck('name', 'id')->all(),
+            $before,
+            $after
+        );
+
+        if ($text === NULL) {
+            return;
+        }
+
+        $chatId = DB::table('chat_rooms')
+            ->where('chattype', ChatRoom::TYPE_USER2USER)
+            ->where(fn ($q) => $q->where(fn ($p) => $p->where('user1', $giverId)->where('user2', $userId))
+                ->orWhere(fn ($p) => $p->where('user1', $userId)->where('user2', $giverId)))
+            ->value('id');
+
+        if (! $chatId) {
+            return;
+        }
+
+        // From the giver, and checked and delivered (mail, push, app) like any message they write.
+        DB::table('chat_messages')->insert([
+            'chatid' => $chatId,
+            'userid' => $giverId,
+            'type' => ChatMessage::TYPE_DEFAULT,
+            'refmsgid' => $msgId,
+            'message' => $text,
+            'date' => now(),
+            'processingrequired' => 1,
+        ]);
+        DB::table('chat_rooms')->where('id', $chatId)->update(['latestmessage' => now()]);
+    }
+
+    /**
+     * The line telling a member what the giver changed, or NULL when nothing did.
+     *
+     * @param  array<int, string>  $names  item id => name, in catalogue order
+     * @param  array<int, int>  $before  item id => quantity asked for before
+     * @param  array<int, int>  $after  item id => quantity asked for now
+     */
+    public static function bulkInterestChangeText(array $names, array $before, array $after): ?string
+    {
+        $name = fn ($id) => preg_replace('/\s+/', ' ', trim((string) ($names[$id] ?? '')));
+        $join = fn (array $parts) => count($parts) > 1
+            ? implode(', ', array_slice($parts, 0, -1)).', and '.end($parts)
+            : ($parts[0] ?? '');
+
+        if ($after === [] && $before !== []) {
+            $parts = [];
+            foreach (array_keys($names) as $id) {
+                if (($before[$id] ?? 0) > 0) {
+                    $parts[] = $name($id).' × '.$before[$id];
+                }
+            }
+
+            return "I've removed what you asked for from this post: ".$join($parts).'.';
+        }
+
+        $parts = [];
+        foreach (array_keys($names) as $id) {
+            $was = $before[$id] ?? 0;
+            $now = $after[$id] ?? 0;
+
+            if ($was === $now) {
+                continue;
+            }
+
+            $parts[] = match (TRUE) {
+                $was === 0 => $name($id).' × '.$now.' (new)',
+                $now === 0 => $name($id).' removed (was '.$was.')',
+                default => $name($id).' × '.$now.' (was '.$was.')',
+            };
+        }
+
+        return $parts === [] ? NULL : "I've changed what you asked for: ".$join($parts).'.';
     }
 
     /**
@@ -1276,12 +1457,16 @@ class ProcessBackgroundTasksCommand extends Command
         bool $shouldSpool
     ): void {
         $mergeId = (int) ($data['merge_id'] ?? 0);
-        $uid = $data['uid'] ?? '';
         $user1Id = (int) ($data['user1'] ?? 0);
         $user2Id = (int) ($data['user2'] ?? 0);
 
-        if ($mergeId === 0 || $uid === '' || $user1Id === 0 || $user2Id === 0) {
-            throw new \RuntimeException('email_merge requires merge_id, uid, user1, user2');
+        if ($mergeId === 0 || $user1Id === 0 || $user2Id === 0) {
+            throw new \RuntimeException('email_merge requires merge_id, user1, user2');
+        }
+
+        if (! DB::table('merges')->useWritePdo()->where('id', $mergeId)->exists()) {
+            Log::warning('Merge offer not found', ['merge_id' => $mergeId]);
+            return;
         }
 
         $u1 = User::find($user1Id);
@@ -1292,13 +1477,98 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        app(MergeOfferMailer::class)->send($mergeId, $uid, $u1, $u2, $spooler);
+        app(MergeOfferMailer::class)->send($mergeId, $u1, $u2, $spooler);
 
         Log::info('Sent merge offer emails', [
             'merge_id' => $mergeId,
             'user1' => $user1Id,
             'user2' => $user2Id,
         ]);
+    }
+
+    /**
+     * After the first yes to a merge offer, asks the other account (or both, when the yes did not
+     * say which account it came from) whether it agrees, and starts the week it has to answer.
+     * If one of them can't be emailed, a volunteer is asked to decide instead, and the pair goes back
+     * on the Related Members list. Nothing is sent once either has happened, or the offer has been
+     * merged or turned down.
+     */
+    protected function handleEmailMergeCheck(array $data, EmailSpoolerService $spooler): void
+    {
+        $mergeId = (int) ($data['merge_id'] ?? 0);
+        $to = array_map('intval', (array) ($data['to'] ?? []));
+
+        if ($mergeId === 0 || $to === []) {
+            throw new \RuntimeException('email_merge_check requires merge_id and to');
+        }
+
+        $offer = DB::table('merges')->useWritePdo()->where('id', $mergeId)->first();
+
+        if (! $offer || $offer->accepted !== null || $offer->rejected !== null || $offer->asked !== null || $offer->referred !== null) {
+            Log::info('Merge offer already asked about or answered, check email not sent', ['merge_id' => $mergeId]);
+            return;
+        }
+
+        if ($offer->agreed === null) {
+            // The API writes the yes and this task together.
+            throw new \RuntimeException("Merge offer {$mergeId} has no yes to ask about");
+        }
+
+        $mailer = app(MergeOfferMailer::class);
+        $asker = (int) ($data['asker'] ?? 0);
+
+        // An account that has been deleted is not a volunteer's problem: the API closes such an offer.
+        $accounts = User::whereIn('id', [$offer->user1, $offer->user2])->whereNull('deleted')->get();
+        $cannotAsk = $accounts->whereIn('id', $to)->contains(fn (User $u) => $mailer->cannotEmail($u));
+
+        if ($accounts->count() === 2 && $cannotAsk) {
+            $mailer->sendReferral($offer, $asker, $spooler);
+
+            DB::transaction(function () use ($offer) {
+                DB::table('merges')->where('id', $offer->id)->whereNull('referred')->update(['referred' => DB::raw('NOW()')]);
+                DB::table('users_related')->upsert(
+                    [['user1' => min($offer->user1, $offer->user2), 'user2' => max($offer->user1, $offer->user2), 'notified' => 0]],
+                    ['user1', 'user2'],
+                    ['notified']
+                );
+            });
+
+            Log::info('Merge offer passed to a volunteer', ['merge_id' => $mergeId]);
+
+            return;
+        }
+
+        $sent = $mailer->sendCheck($offer, $to, $asker, $spooler);
+
+        // Only now does the week start. If the email fails, this task is tried again and nothing merges.
+        DB::table('merges')->where('id', $mergeId)->whereNull('asked')->update(['asked' => DB::raw('NOW()')]);
+
+        Log::info('Sent merge check emails', ['merge_id' => $mergeId, 'sent' => $sent]);
+    }
+
+    /**
+     * Once a merge offer has combined two accounts, tells the member, at the kept account's
+     * address and at the address the other account had.
+     */
+    protected function handleEmailMergeDone(array $data, EmailSpoolerService $spooler): void
+    {
+        $mergeId = (int) ($data['merge_id'] ?? 0);
+        $keptId = (int) ($data['kept'] ?? 0);
+
+        if ($mergeId === 0 || $keptId === 0) {
+            throw new \RuntimeException('email_merge_done requires merge_id and kept');
+        }
+
+        $kept = User::find($keptId);
+
+        if (! $kept) {
+            Log::warning('Merged account not found', ['merge_id' => $mergeId, 'kept' => $keptId]);
+            return;
+        }
+
+        $sent = app(MergeOfferMailer::class)->sendDone($kept, (string) ($data['discarded_email'] ?? ''), $spooler);
+
+        Log::info('Sent merge done emails', ['merge_id' => $mergeId, 'sent' => $sent]);
     }
 
     /**
@@ -1333,28 +1603,36 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Check if this email is already one of the user's emails.
-        $canon = strtolower(trim($email));
-        $existingRow = DB::table('users_emails')
-            ->where('userid', $userId)
-            ->where('email', $canon) // LOWER() is redundant: email is utf8mb4_unicode_ci
-            ->first(['validated']);
+        // The row that has this address now, if any. Read from the write node, because the API may have
+        // added it a moment ago.
+        $address = EmailAddressText::clean($email);
+        $row = DB::table('users_emails')
+            ->useWritePdo()
+            ->where('email', $address)
+            ->first(['id', 'userid', 'email', 'validated', 'validatekey', 'validatetime']);
+
+        // The database ignores accents when it compares, so the row can be for a different mailbox. A
+        // key goes only to the mailbox whose row it is written on, so this one gets no key and no mail.
+        if ($row && ! EmailAddressText::same($row->email, $address)) {
+            Log::warning('Email verify skipped: the address only resembles one already stored', ['user_id' => $userId]);
+            return;
+        }
 
         // Only skip re-sending the verification when the address is already CONFIRMED. If it is on
         // the account but unvalidated (validated IS NULL), fall through and (re)send the confirm
         // mail. Otherwise the user is stuck forever: every "save" finds the address "existing",
         // makes it primary and returns WITHOUT sending, so an unconfirmed address can never be
         // validated and the user keeps clicking "verify" with no mail arriving.
-        if ($existingRow && $existingRow->validated !== null) {
+        if ($row && (int) $row->userid === $userId && $row->validated !== null) {
             // Already the user's CONFIRMED email — just make it primary.
             DB::table('users_emails')
                 ->where('userid', $userId)
-                ->where('email', $canon) // LOWER() is redundant: email is utf8mb4_unicode_ci
+                ->where('id', $row->id)
                 ->update(['preferred' => 1]);
 
             DB::table('users_emails')
                 ->where('userid', $userId)
-                ->where('email', '!=', $canon)
+                ->where('id', '!=', $row->id)
                 ->update(['preferred' => 0]);
 
             Log::info('Email already belongs to user, made primary', [
@@ -1364,51 +1642,71 @@ class ProcessBackgroundTasksCommand extends Command
             return;
         }
 
-        // Generate a validation key. Check if one was recently set (< 600s) to avoid confusion.
-        $recentKey = DB::table('users_emails')
-            ->where('canon', $canon)
-            ->where('validatetime', '>', now()->subSeconds(600))
-            ->value('validatekey');
+        // Confirming an address that another account has joins that account into this one, or only
+        // moves the address when the two may not be joined.
+        $holder = $row && $row->userid && (int) $row->userid !== $userId ? User::find($row->userid) : null;
+        $onAnotherAccount = $holder !== null;
+        $holderId = $onAnotherAccount ? (int) $holder->id : 0;
+        $joins = $onAnotherAccount && app(MergeOfferRules::class)->accountsRefusal($holderId, $userId, $userId) === null;
 
-        $key = $recentKey;
+        // Send the same key again if this member was given one for this in the last 600s, so that the
+        // links in both emails work.
+        $key = $row && $row->validatekey
+            && EmailConfirmKey::isFor($row->validatekey, $userId, $holderId, $joins)
+            && $row->validatetime !== null
+            && Carbon::parse($row->validatetime)->gt(now()->subSeconds(600))
+            ? $row->validatekey : null;
 
-        if (! $key) {
-            // SECURITY: use a CSPRNG, not uniqid() (a time-based, guessable value). This key is a
-            // bearer credential - a successful guess confirms ownership of the email and can trigger
-            // an account merge in the Go PatchSession consumer. 128 bits of entropy makes it
-            // unguessable, and validatetime lets the consumer expire it.
-            $key = bin2hex(random_bytes(16));
-            DB::table('users_emails')->upsert(
-                [
-                    'email' => $email,
-                    'canon' => $canon,
+        if ($key === null) {
+            $key = EmailConfirmKey::make($userId, $holderId, $joins);
+
+            if ($row) {
+                DB::table('users_emails')->where('id', $row->id)->update(['validatekey' => $key, 'validatetime' => now()]);
+            } else {
+                $lower = strtolower($address);
+                $added = DB::table('users_emails')->insertOrIgnore([
+                    'email' => $address,
+                    'canon' => $lower,
                     'validatekey' => $key,
-                    'backwards' => strrev($canon),
+                    'backwards' => strrev($lower),
                     'validatetime' => now(),
-                ],
-                ['email'],
-                ['validatekey' => $key, 'validatetime' => now()]
-            );
+                ]);
+
+                if ($added === 0) {
+                    // Somebody took the address since it was looked up. The task is tried again, and
+                    // looks again.
+                    throw new \RuntimeException('email_verify: the address was added by something else at the same moment');
+                }
+            }
         }
 
-        // Generate the confirm URL with auto-login.
-        $userKey = $user->getUserKey();
-        $confirmPath = '/settings/confirmmail/' . urlencode($key);
-        $userSite = config('freegle.sites.user');
-        $confirmUrl = "{$userSite}{$confirmPath}?u={$userId}&k={$userKey}&src=changeemail";
+        // The link signs nobody in: an address can be mistyped, and then a stranger reads the email. The
+        // confirm page asks whoever opens it to sign in first, and confirms the address straight after.
+        $confirmUrl = config('freegle.sites.user') . '/settings/confirmmail/' . urlencode($key) . '?src=changeemail';
 
         $mail = new VerifyEmailMail(
             userId: $userId,
-            email: $email,
+            email: $address,
             confirmUrl: $confirmUrl,
+            askedBy: $onAnotherAccount ? $this->describeAccount($user) : null,
+            joinsAccount: $joins ? $this->describeAccount($holder) : null,
         );
 
-        $spooler->spool($mail, $email, 'verify_email');
+        $spooler->spool($mail, $address, 'verify_email');
 
         Log::info('Sent email verification', [
             'user_id' => $userId,
             'email' => $email,
         ]);
+    }
+
+    /** An account as its owner would know it: the name, and enough of the email address to recognise. */
+    private function describeAccount(User $user): string
+    {
+        $name = $user->fullname ?: 'A freegler';
+        $address = app(MergeOfferMailer::class)->obfuscateEmail($user->email_preferred ?? '');
+
+        return $address === '' ? $name : "{$name} ({$address})";
     }
 
     /**
@@ -1852,12 +2150,19 @@ class ProcessBackgroundTasksCommand extends Command
 
         $body = $msg->textbody ?: 'No description';
 
+        // The partners get the point the site shows everyone else, not the poster's own,
+        // rounded to 3 decimals as the API rounds it.
+        [$lat, $lng] = array_map(
+            fn ($v) => round($v, 3),
+            LocationBlur::point((int) $msg->fromuser, (float) $msg->lat, (float) $msg->lng)
+        );
+
         return [
             'id' => $msgId,
             'title' => $msg->subject,
             'description' => $body,
-            'latitude' => $msg->lat,
-            'longitude' => $msg->lng,
+            'latitude' => $lat,
+            'longitude' => $lng,
             'images' => $images,
             // The partners expect "YYYY-MM-DD HH:MM:SS"; arrival comes back with microseconds.
             'created_at' => Carbon::parse($group->arrival)->format('Y-m-d H:i:s'),

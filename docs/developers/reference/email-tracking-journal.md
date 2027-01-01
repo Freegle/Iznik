@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-server-go/emailtracking/journal.go
@@ -50,7 +50,9 @@ every write set is certified across the cluster.
    rises, one images row per load. Re-running is harmless.
 
 Clicks (about 12,000 a day) are not journalled. They still write through at request time, so
-`clicked_at`, `links_clicked`, unsubscribe and the click rows stay immediate.
+`clicked_at`, `links_clicked`, unsubscribe and the click rows stay immediate. The member is sent to
+the address in the email as it is, but `clicked_link` and `link_url` store it without its login key
+or other link secrets (`misc.RedactSecrets`), and the click statistics clean older rows as they read them.
 
 ## A HEAD request is not an open or a click
 
@@ -59,6 +61,12 @@ reaches the same handlers as a person. `Click`, `Pixel`, `Image` and the compact
 GET (the redirect, or the gif) and record nothing. In a six hour sample on 16 October 2026, 12% of
 tracker hits were HEADs (python aiohttp, empty user agents, AWS); counted, they inflated open and
 click rates and could never reach a page or an advertiser.
+
+`Image` follows its `url` only to one of our own hosts (the same list `Click` uses) or when the
+mailer signed it (`sig`, as for tracked links); anything else gets the empty gif. The compact
+avatar (`/e/d/i/.../u/...`) is `user.MailAvatarURL`: the member's photo if they show it, else the
+avatar the site draws from the name it shows for them. `FREEGLE_AVATAR_SERVER_URL` is where that
+avatar is served, and its default is the live API.
 
 ## What reads tracking, and how it copes
 

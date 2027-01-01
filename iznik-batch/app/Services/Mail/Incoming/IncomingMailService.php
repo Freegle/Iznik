@@ -42,6 +42,12 @@ class IncomingMailService
     // Maximum age for chat replies (84 days = 12 weeks)
     private const STALE_CHAT_DAYS = 84;
 
+    /** Most photos taken from one mail into a chat. */
+    private const MAX_PHOTOS_PER_MAIL = 10;
+
+    /** Most trashnothing.com/pics pages fetched for one post. */
+    private const MAX_TN_PICS_PAGES = 10;
+
     // Maximum age for message replies (42 days = 6 weeks)
     private const EXPIRED_MESSAGE_DAYS = 42;
 
@@ -625,6 +631,10 @@ class IncomingMailService
             return $this->dropped("Digest off command missing user or group ID");
         }
 
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'digest off');
+        }
+
         // Update user's last access
         DB::table('users')
             ->where('id', $userId)
@@ -706,6 +716,31 @@ class IncomingMailService
     }
 
     /**
+     * Whether the mail came from one of the account's own addresses, in its From header or as its envelope sender.
+     */
+    private function isFromAccountAddress(ParsedEmail $email, int $userId): bool
+    {
+        $addresses = array_values(array_filter([$email->fromAddress, $email->envelopeFrom]));
+
+        return $addresses !== [] && UserEmail::where('userid', $userId)->whereIn('email', $addresses)->exists();
+    }
+
+    /**
+     * The addresses that turn one kind of mail off name the account but carry no key, so they are only acted on when
+     * the member sends from an address on that account. Anything else is logged and changes nothing.
+     */
+    private function mailOffNotFromAccount(ParsedEmail $email, int $userId, string $what): RoutingResult
+    {
+        Log::info('Ignoring mail-off command not sent from an address on the account', [
+            'command' => $what,
+            'user_id' => $userId,
+            'envelope_to' => $email->envelopeTo,
+        ]);
+
+        return $this->dropped("Mail-off command ($what) not sent from an address on the account");
+    }
+
+    /**
      * Handle events off command.
      *
      * Updates the user's membership to turn off event emails (eventsallowed = 0).
@@ -726,6 +761,10 @@ class IncomingMailService
 
         $userId = (int) $matches[1];
         $groupId = (int) $matches[2];
+
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'events off');
+        }
 
         Log::info('Processing events off command', [
             'user_id' => $userId,
@@ -788,6 +827,10 @@ class IncomingMailService
 
         $userId = (int) $matches[1];
 
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'newsletters off');
+        }
+
         Log::info('Processing newsletters off command', [
             'user_id' => $userId,
         ]);
@@ -840,6 +883,10 @@ class IncomingMailService
         }
 
         $userId = (int) $matches[1];
+
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'relevant off');
+        }
 
         Log::info('Processing relevant off command', [
             'user_id' => $userId,
@@ -894,6 +941,10 @@ class IncomingMailService
 
         $userId = (int) $matches[1];
         $groupId = (int) $matches[2];
+
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'volunteering off');
+        }
 
         Log::info('Processing volunteering off command', [
             'user_id' => $userId,
@@ -955,6 +1006,10 @@ class IncomingMailService
         }
 
         $userId = (int) $matches[1];
+
+        if (! $this->isFromAccountAddress($email, $userId)) {
+            return $this->mailOffNotFromAccount($email, $userId, 'notification mails off');
+        }
 
         Log::info('Processing notification mails off command', [
             'user_id' => $userId,
@@ -1217,9 +1272,9 @@ class IncomingMailService
             $user = $this->createUserForAddress($email, $envFrom);
         } else {
             // It may have matched on canon rather than on the address itself - the bare
-            // address or another per-group alias of the same member. Attach this one so
+            // address or another per-group alias of the same TN member. Attach that alias so
             // later mail from it matches outright.
-            $this->addEmailToUser($user->id, $envFrom);
+            $this->addTnAliasToUser($user->id, $envFrom);
 
             // Update last access
             $user->lastaccess = now();
@@ -1724,8 +1779,7 @@ class IncomingMailService
             ->where('id', $fromUser->id)
             ->update(['lastaccess' => now()]);
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($fromUser->id, $email->envelopeFrom);
+        $this->addTnAliasToUser($fromUser->id, $email->envelopeFrom);
 
         // Get the message owner
         $messageOwner = $message->fromuser;
@@ -1980,6 +2034,32 @@ class IncomingMailService
             return $this->dropped("User not part of chat");
         }
 
+        // The address names who is writing. A reply sent from an address on another account in the same chat is not
+        // theirs, so it is not written as theirs. Replies from addresses we do not know (forwarders, a new address,
+        // somebody replying for them) still go through.
+        if ($this->isFromAnotherMemberOfChat($email, $userId, $chat)) {
+            Log::info('Dropping chat reply sent from the address of another member of the chat', [
+                'chat_id' => $chat->id,
+                'user_id' => $userId,
+            ]);
+
+            return $this->dropped('Chat reply sent from the address of another member of the chat');
+        }
+
+        // A roster row outlives a moderator's role, so a chat with the volunteers takes a reply
+        // only from its member or from somebody who moderates the community now.
+        if (! $this->mayWriteInChat($userId, $chat)) {
+            Log::info('Dropping reply from somebody who no longer moderates the community', [
+                'chat_id' => $chat->id,
+                'user_id' => $userId,
+            ]);
+
+            return $this->dropped('Reply from somebody who no longer moderates the community', [
+                'user_id' => $userId,
+                'chat_id' => $chat->id,
+            ]);
+        }
+
         // The roster says the sender is in the chat, not that they may write to its member.
         // Dropped before anything is written, and nothing is mailed to the member.
         if ($this->chatIsClosedToModerator($chat, $userId)) {
@@ -1999,8 +2079,7 @@ class IncomingMailService
             ->where('id', $userId)
             ->update(['lastaccess' => now()]);
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($userId, $email->envelopeFrom);
+        $this->addTnAliasToUser($userId, $email->envelopeFrom);
 
         // Create chat message
         $this->createChatMessageFromEmail($chat, $userId, $email);
@@ -2094,8 +2173,51 @@ class IncomingMailService
     }
 
     /**
+     * Whether the From address belongs to an account other than $userId that is also in the chat.
+     */
+    private function isFromAnotherMemberOfChat(ParsedEmail $email, int $userId, ChatRoom $chat): bool
+    {
+        if (empty($email->fromAddress)) {
+            return false;
+        }
+
+        $owners = UserEmail::where('email', $email->fromAddress)->pluck('userid')->map(fn ($id) => (int) $id);
+        if ($owners->contains($userId)) {
+            return false;
+        }
+
+        return $owners->contains(fn ($ownerId) => $this->isUserInChat($ownerId, $chat));
+    }
+
+    /**
      * Check if user is part of a chat.
      */
+    private function mayWriteInChat(int $userId, ChatRoom $chat): bool
+    {
+        if ($chat->chattype !== 'User2Mod' && $chat->chattype !== 'Mod2Mod') {
+            return true;
+        }
+
+        if ($chat->chattype === 'User2Mod' && (int) $chat->user1 === $userId) {
+            return true;
+        }
+
+        $moderates = DB::table('memberships')
+            ->where('userid', $userId)
+            ->where('groupid', $chat->groupid)
+            ->whereIn('role', [Membership::ROLE_MODERATOR, Membership::ROLE_OWNER])
+            ->exists();
+
+        if ($moderates || $chat->chattype === 'Mod2Mod') {
+            return $moderates;
+        }
+
+        return DB::table('users')
+            ->where('id', $userId)
+            ->whereIn('systemrole', [User::SYSTEMROLE_SUPPORT, User::SYSTEMROLE_ADMIN])
+            ->exists();
+    }
+
     private function isUserInChat(int $userId, ChatRoom $chat): bool
     {
         if ($chat->chattype === 'User2User') {
@@ -2133,33 +2255,32 @@ class IncomingMailService
         ?string $prependSubject = null,
         bool $skipStripQuoted = false
     ): ?int {
-        // The same email can be delivered twice (a duplicate webhook, a Postfix retry), carrying the same Message-ID.
-        // It is one reply, so an email already stored for a chat message from this sender in this chat is not made
-        // into a second message or a second set of photos. The write host is read: the first delivery may have been
-        // written a moment ago by a sibling process.
+        // The same email can be delivered twice (a duplicate webhook, a Postfix retry), carrying the same Message-ID,
+        // or with none, the same bytes. It is one reply, so an email already stored for a chat message from this
+        // sender in this chat is not made into a second message or a second set of photos. The write host is read:
+        // the first delivery may have been written a moment ago by a sibling process.
         //
         // One email sent to the reply addresses of two of the same poster's posts would also arrive twice with one
         // Message-ID, in one chat, and only the first post would get the reply. Nobody writes one email to two reply
         // addresses, so that case is left as it is.
-        if ($email->messageId !== null) {
-            $alreadyDelivered = DB::table('chat_messages_byemail as cmb')
-                ->useWritePdo()
-                ->join('messages as em', 'em.id', '=', 'cmb.msgid')
-                ->join('chat_messages as cm', 'cm.id', '=', 'cmb.chatmsgid')
-                ->where('em.messageid', $email->messageId)
-                ->where('cm.chatid', $chat->id)
-                ->where('cm.userid', $userId)
-                ->exists();
+        $repeatKey = $this->chatEmailRepeatKey($email);
+        $alreadyDelivered = DB::table('chat_messages_byemail as cmb')
+            ->useWritePdo()
+            ->join('messages as em', 'em.id', '=', 'cmb.msgid')
+            ->join('chat_messages as cm', 'cm.id', '=', 'cmb.chatmsgid')
+            ->where('em.messageid', $repeatKey)
+            ->where('cm.chatid', $chat->id)
+            ->where('cm.userid', $userId)
+            ->exists();
 
-            if ($alreadyDelivered) {
-                Log::info('Chat message from email already created, ignoring the repeat', [
-                    'chat_id' => $chat->id,
-                    'user_id' => $userId,
-                    'message_id' => $email->messageId,
-                ]);
+        if ($alreadyDelivered) {
+            Log::info('Chat message from email already created, ignoring the repeat', [
+                'chat_id' => $chat->id,
+                'user_id' => $userId,
+                'message_id' => $repeatKey,
+            ]);
 
-                return null;
-            }
+            return null;
         }
 
         // Get body text, converting HTML to plain text if no text part exists.
@@ -2195,6 +2316,8 @@ class IncomingMailService
         // "Don't strip quoted as it might be useful."
         if (! $skipStripQuoted) {
             $body = $this->stripQuoted->strip($body);
+        } else {
+            $body = $this->stripQuoted->removeTrackedLinks($body);
         }
 
         // Append digest-reply label so moderators know to check the original email.
@@ -2316,8 +2439,8 @@ class IncomingMailService
                 $rawMessage = substr($rawMessage, 0, 100000);
             }
 
-            // Ensure we have a message ID for the unique key constraint.
-            $messageId = $email->messageId ?? (microtime(TRUE).'@'.config('freegle.mail.user_domain', 'users.ilovefreegle.org'));
+            // The unique key on messageid is also how a repeat delivery is recognised.
+            $messageId = $this->chatEmailRepeatKey($email);
 
             // Use insertOrIgnore: if the email was already stored by a
             // concurrent process (same Message-ID from a duplicate webhook /
@@ -2380,6 +2503,16 @@ class IncomingMailService
     }
 
     /**
+     * What a chat reply by email is stored and recognised by: its Message-ID, or for a mail without one a hash of the
+     * whole mail, which is the same when the mail is delivered again.
+     */
+    private function chatEmailRepeatKey(ParsedEmail $email): string
+    {
+        return $email->messageId
+            ?? ('sha256-'.hash('sha256', $email->rawMessage).'@'.config('freegle.mail.user_domain', 'users.ilovefreegle.org'));
+    }
+
+    /**
      * Extract image attachments from the email and create TYPE_IMAGE chat messages for each.
      *
      * Each image is uploaded to TUS and gets its own chat message with a chat_images record.
@@ -2409,6 +2542,7 @@ class IncomingMailService
 
         $tusService = app(\App\Services\TusService::class);
         $count = 0;
+        $tried = 0;
 
         foreach ($attachments as $part) {
             try {
@@ -2418,6 +2552,17 @@ class IncomingMailService
                 if (! str_starts_with($contentType, 'image/')) {
                     continue;
                 }
+
+                // Nobody sends more than a few photos with a reply; the rest of a larger set are left out.
+                if ($tried >= self::MAX_PHOTOS_PER_MAIL) {
+                    Log::info('Leaving out photos beyond the limit for one mail', [
+                        'chat_room_id' => $chatRoomId,
+                        'limit' => self::MAX_PHOTOS_PER_MAIL,
+                    ]);
+
+                    break;
+                }
+                $tried++;
 
                 $imageData = $part->getContent();
                 if (empty($imageData)) {
@@ -3301,8 +3446,8 @@ class IncomingMailService
                 ->update(['lastlocation' => $locationId]);
         }
 
-        // Scrape TN image URLs before processing textbody
-        $tnImageUrls = $this->scrapeTnImageUrls($email->textBody);
+        // Photos of a TN post are links to TN pages, fetched for posts that come from TN only.
+        $tnImageUrls = $tnPostId !== null ? $this->scrapeTnImageUrls($email->textBody) : [];
 
         // Strip TN pic links from textbody
         $cleanedTextBody = $this->stripTnPicLinks($email->textBody);
@@ -3619,7 +3764,7 @@ class IncomingMailService
     private function createUserForAddress(ParsedEmail $email, string $address): User
     {
         $user = User::create([
-            'fullname' => $email->fromName,
+            'fullname' => User::nameFromMailSender($email->fromName, $address),
             'systemrole' => User::SYSTEMROLE_USER,
             'added' => now(),
             'lastaccess' => now(),
@@ -3929,8 +4074,7 @@ class IncomingMailService
             return $this->dropped("Direct mail to self");
         }
 
-        // #6: Add unrecognised sender email to user profile (email forwarding scenario)
-        $this->addEmailToUser($senderUser->id, $email->envelopeFrom);
+        $this->addTnAliasToUser($senderUser->id, $email->envelopeFrom);
 
         // Get or create chat between sender and recipient
         $chat = $this->getOrCreateUserChat($senderUser->id, $recipientUser->id);
@@ -4106,7 +4250,7 @@ class IncomingMailService
      * recipient of a mail: it is where we send to them. As a sender it names no one, because the
      * id in it is guessable and a sender can write any From. So the id is read only when the
      * caller says the address is the recipient. Otherwise the address is matched as written, then
-     * by canonical email (TN variants, gmail dots and so on).
+     * by canonical email (TN variants, gmail dots and so on), at the same domain.
      */
     private function findUserByEmail(?string $email, bool $isRecipientAddress = false): ?User
     {
@@ -4125,22 +4269,9 @@ class IncomingMailService
             }
         }
 
-        // Try direct email lookup first
-        $userEmail = UserEmail::where('email', $email)->first();
-        if ($userEmail !== null) {
-            return User::find($userEmail->userid);
-        }
+        $userEmail = UserEmail::forMailbox($email);
 
-        // Try canonical email lookup (handles TN variants, gmail dots, etc.)
-        $canon = $this->canonicalizeEmail($email);
-        if ($canon !== $email) {
-            $userEmail = UserEmail::where('canon', $canon)->first();
-            if ($userEmail !== null) {
-                return User::find($userEmail->userid);
-            }
-        }
-
-        return null;
+        return $userEmail !== null ? User::find($userEmail->userid) : null;
     }
 
     /**
@@ -4452,7 +4583,7 @@ class IncomingMailService
             foreach ($matches[1] as $url) {
                 $pageUrls[] = trim($url);
             }
-            $pageUrls = array_unique($pageUrls);
+            $pageUrls = array_slice(array_unique($pageUrls), 0, self::MAX_TN_PICS_PAGES);
 
             foreach ($pageUrls as $pageUrl) {
                 // Fetch the TN pics page to extract actual image URLs
@@ -4482,7 +4613,7 @@ class IncomingMailService
         $imageUrls = [];
 
         try {
-            $response = \Illuminate\Support\Facades\Http::timeout(120)->get($pageUrl);
+            $response = \Illuminate\Support\Facades\Http::timeout(10)->get($pageUrl);
 
             if (! $response->successful()) {
                 Log::warning('Failed to fetch TN pics page', [
@@ -4649,56 +4780,49 @@ class IncomingMailService
     }
 
     /**
-     * Add an email address to a user's profile if not already present.
+     * Record another alias of a TrashNothing member who is already on this account.
      *
-     * This handles email forwarding scenarios where a user replies from an
-     * address we don't know about. Legacy: User::addEmail($email, 0, false)
+     * Any address on an account can be used to sign in to it: Forgot password mails a login link
+     * to it, and Google sign-in matches on it. Nothing in a mail proves that its sender owns the
+     * account (a notify- address names the member and is guessable, and From can be forged), so
+     * no other address is ever added from one.
+     *
+     * TrashNothing gives a member an alias for each community, all with the same username. Matching
+     * canon is not enough: it drops the dots from the domain, so two different domains can share one.
      */
-    private function addEmailToUser(int $userId, ?string $email): void
+    private function addTnAliasToUser(int $userId, ?string $email): void
     {
-        if (empty($email)) {
+        $email = trim((string) $email);
+        $username = User::tnUsernameFromEmail($email);
+
+        if ($username === null || ! in_array($username, User::find($userId)?->tnUsernames() ?? [], true)) {
             return;
         }
 
-        $email = trim($email);
-
-        // Don't add system addresses
-        $groupDomain = config('freegle.mail.group_domain', 'groups.ilovefreegle.org');
-        $userDomain = config('freegle.mail.user_domain', 'users.ilovefreegle.org');
-
-        if (stripos($email, '-owner@yahoogroups.co') !== FALSE ||
-            stripos($email, '-volunteers@' . $groupDomain) !== FALSE ||
-            stripos($email, '-auto@' . $groupDomain) !== FALSE ||
-            stripos($email, 'replyto-') !== FALSE ||
-            stripos($email, 'notify-') !== FALSE) {
+        if (UserEmail::where('email', $email)->exists()) {
             return;
         }
 
-        // Check if this email is already known
-        $existing = UserEmail::where('email', $email)->first();
-        if ($existing !== null) {
-            return;
-        }
+        $canon = $this->canonicalizeEmail($email);
 
         try {
             DB::table('users_emails')->insert([
                 'userid' => $userId,
                 'email' => $email,
                 'preferred' => 0,
-                'canon' => $this->canonicalizeEmail($email),
+                'canon' => $canon,
                 // backwards is REVERSE(canon), the definition V1's User::addEmail uses at
-                // both its insert sites. Leaving it null, as this did, is one source of the
-                // rows no domain prefix can find - see .claude/rules/mail-and-data.md.
-                'backwards' => strrev($this->canonicalizeEmail($email)),
+                // both its insert sites - see .claude/rules/mail-and-data.md.
+                'backwards' => strrev($canon),
             ]);
 
-            Log::info('Added forwarding email to user', [
+            Log::info('Added TrashNothing alias to user', [
                 'user_id' => $userId,
                 'email' => $email,
             ]);
         } catch (\Exception $e) {
             // Duplicate key or other constraint - not fatal
-            Log::debug('Could not add email to user', [
+            Log::debug('Could not add TrashNothing alias to user', [
                 'user_id' => $userId,
                 'email' => $email,
                 'error' => $e->getMessage(),

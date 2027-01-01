@@ -544,4 +544,31 @@ class MailParserServiceTest extends TestCase
 
         return $this->parser->parse($rawEmail, $envelopeFrom, $envelopeTo);
     }
+
+    public function test_a_plain_text_bounce_gives_the_address_and_reason(): void
+    {
+        $rawEmail = $this->createMinimalEmail([
+            "From" => "MAILER-DAEMON@mail.example.com",
+            "Subject" => "Undelivered Mail Returned to Sender",
+        ], "This is the mail system.\n\n<someone@example.com>: host mx.example.com said:\n    550 5.1.1 User unknown\n");
+
+        $parsed = $this->parser->parse($rawEmail, "MAILER-DAEMON@mail.example.com", "bounce-12345-1700000000@users.ilovefreegle.org");
+
+        $this->assertEquals("someone@example.com", $parsed->bounceRecipient);
+        $this->assertEquals("5.1.1", $parsed->bounceStatus);
+    }
+
+    public function test_a_long_plain_text_bounce_is_parsed_quickly(): void
+    {
+        $rawEmail = $this->createMinimalEmail([
+            "From" => "MAILER-DAEMON@mail.example.com",
+            "Subject" => "Undelivered Mail Returned to Sender",
+        ], "<".str_repeat("a@", 450000).">");
+
+        $started = microtime(true);
+        $parsed = $this->parser->parse($rawEmail, "MAILER-DAEMON@mail.example.com", "bounce-12345-1700000000@users.ilovefreegle.org");
+
+        $this->assertLessThan(1.0, microtime(true) - $started);
+        $this->assertTrue($parsed->isBounce());
+    }
 }

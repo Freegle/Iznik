@@ -18,6 +18,9 @@ use ZBateson\MailMimeParser\Message;
  */
 class MailParserService
 {
+    /** How much of a bounce's text is searched for the address and reason when it has no delivery-status part. */
+    private const BOUNCE_BODY_BYTES = 20000;
+
     /**
      * Parse a raw email message.
      *
@@ -415,6 +418,10 @@ class MailParserService
             'status' => null,
             'diagnostic' => null,
         ];
+
+        // A bounce gives the address and the reason near the top. The pattern below takes time that grows with the
+        // square of the text it is given, so it only looks at the start.
+        $body = substr($body, 0, self::BOUNCE_BODY_BYTES);
 
         // Look for email address in angle brackets after common bounce indicators
         if (preg_match('/<([^>]+@[^>]+)>.*?(\d\d\d\s+.+?)(?:\r?\n|\z)/is', $body, $matches)) {

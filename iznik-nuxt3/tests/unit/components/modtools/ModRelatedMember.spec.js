@@ -7,6 +7,7 @@ import ModRelatedMember from '~/modtools/components/ModRelatedMember.vue'
 const mockMemberStore = {
   askMerge: vi.fn(),
   ignoreMerge: vi.fn(),
+  decideMerge: vi.fn(),
   get: vi.fn(),
 }
 
@@ -130,6 +131,11 @@ describe('ModRelatedMember', () => {
           'v-icon': {
             template: '<i :data-icon="icon" />',
             props: ['icon'],
+          },
+          ConfirmModal: {
+            template:
+              '<div class="confirm">{{ title }} <slot /><button class="confirm-yes" @click="$emit(\'confirm\')">{{ confirmLabel }}</button></div>',
+            props: ['title', 'confirmLabel'],
           },
           ModMember: {
             template:
@@ -532,6 +538,147 @@ describe('ModRelatedMember', () => {
   })
 
   describe('ignore method', () => {
+    describe('when one account said yes and the other cannot be emailed', () => {
+      const button = (wrapper, text) =>
+        wrapper.findAll('button').find((b) => b.text() === text)
+
+      it('says why the pair is here, keeping the reason they were linked', () => {
+        setupData(
+          {},
+          {},
+          { reason: 'Same phone', offer: { id: 7, saidyes: 2 } }
+        )
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).toContain('Same phone')
+        expect(wrapper.text()).toContain('User Two says yes')
+        expect(wrapper.text()).toContain("can't email the other account")
+        expect(wrapper.text()).not.toContain('Ask member what they want')
+        expect(button(wrapper, 'Ignore')).toBeUndefined()
+      })
+
+      it('says which account is kept, before and when it is confirmed', async () => {
+        const name = '<b id="injected">User One</b>'
+        setupData(
+          { displayname: name },
+          {},
+          { offer: { id: 7, saidyes: 2, keep: 1, maycombine: true } }
+        )
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).toContain(`we keep ${name} (member 1)`)
+        await button(wrapper, 'Combine them').trigger('click')
+        expect(wrapper.find('.confirm').text()).toContain(`${name} (member 1)`)
+        // A member chooses their own name, so it is only ever text.
+        expect(wrapper.find('#injected').exists()).toBe(false)
+      })
+
+      it('does not claim to know who said yes when the link did not say', () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 0 } })
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).toContain('One of them says yes')
+        expect(wrapper.text()).not.toContain('User One says yes')
+        expect(wrapper.text()).not.toContain('User Two says yes')
+      })
+
+      it('combines them only once that is confirmed', async () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 1, maycombine: true } })
+        mockMemberStore.decideMerge.mockResolvedValue({})
+        const wrapper = mountComponent()
+
+        await button(wrapper, 'Combine them').trigger('click')
+        expect(mockMemberStore.decideMerge).not.toHaveBeenCalled()
+        expect(wrapper.find('.confirm').text()).toContain(
+          "can't easily undo it"
+        )
+
+        await wrapper.find('.confirm-yes').trigger('click')
+        await flushPromises()
+        expect(mockMemberStore.decideMerge).toHaveBeenCalledWith(99, 7, true)
+        expect(wrapper.emitted('processed')).toBeTruthy()
+      })
+
+      it('does not offer to combine what the server would refuse', () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 1, maycombine: false } })
+        const wrapper = mountComponent()
+
+        expect(button(wrapper, 'Combine them')).toBeUndefined()
+        expect(button(wrapper, 'Keep them separate')).toBeDefined()
+        expect(wrapper.text()).toContain('Ask Support to do it')
+        expect(wrapper.text()).toContain("can't email the other account")
+        expect(wrapper.text()).not.toContain('please decide')
+        expect(wrapper.text()).not.toContain('If you combine them')
+      })
+
+      it('says why when the server gives a reason it cannot combine them', () => {
+        setupData(
+          {},
+          {},
+          {
+            offer: {
+              id: 7,
+              saidyes: 1,
+              maycombine: false,
+              whynot: 'Only an owner of that community can merge it.',
+            },
+          }
+        )
+        const wrapper = mountComponent()
+
+        expect(button(wrapper, 'Combine them')).toBeUndefined()
+        expect(wrapper.text()).toContain(
+          'Only an owner of that community can merge it.'
+        )
+        expect(wrapper.text()).not.toContain('one of them is yours')
+      })
+
+      it('does not offer to ask about a pair the server would refuse', () => {
+        setupData(
+          {},
+          {},
+          {
+            mayask: false,
+            whynot: 'Only an owner of that community can merge it.',
+          }
+        )
+        const wrapper = mountComponent()
+
+        expect(wrapper.text()).not.toContain('Ask member what they want')
+        expect(wrapper.text()).toContain(
+          'Only an owner of that community can merge it.'
+        )
+        expect(wrapper.text()).toContain('Ignore')
+      })
+
+      it('keeps them separate', async () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 1 } })
+        mockMemberStore.decideMerge.mockResolvedValue({})
+        const wrapper = mountComponent()
+
+        await button(wrapper, 'Keep them separate').trigger('click')
+        await flushPromises()
+        expect(mockMemberStore.decideMerge).toHaveBeenCalledWith(99, 7, false)
+        expect(wrapper.emitted('processed')).toBeTruthy()
+      })
+
+      it('shows the reason when the server refuses, and leaves the pair there', async () => {
+        setupData({}, {}, { offer: { id: 7, saidyes: 1 } })
+        const e = new Error('API Error')
+        e.response = {
+          status: 409,
+          data: { message: 'This merge has already been accepted' },
+        }
+        mockMemberStore.decideMerge.mockRejectedValue(e)
+        const wrapper = mountComponent()
+
+        await button(wrapper, 'Keep them separate').trigger('click')
+        await flushPromises()
+        expect(wrapper.text()).toContain('This merge has already been accepted')
+        expect(wrapper.emitted('processed')).toBeFalsy()
+      })
+    })
+
     it('calls memberStore.ignoreMerge with correct params', async () => {
       const { pair } = setupData()
       const wrapper = mountComponent()

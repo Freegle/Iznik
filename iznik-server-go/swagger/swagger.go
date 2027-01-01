@@ -68,7 +68,6 @@ import (
 	"github.com/freegle/iznik-server-go/team"
 	"github.com/freegle/iznik-server-go/tryst"
 	"github.com/freegle/iznik-server-go/user"
-	"github.com/freegle/iznik-server-go/visualise"
 	"github.com/freegle/iznik-server-go/volunteering"
 	"github.com/gofiber/fiber/v2"
 )
@@ -421,7 +420,7 @@ type alertsResponse struct {
 // swagger:route GET /modtools/alert/{id} modtools getAlert
 // Get alert by ID
 //
-// Returns a single alert by ID (public access)
+// Returns a single alert by ID to Admin/Support, its sender and the moderators it went to
 //
 // Parameters:
 //   + name: id
@@ -2338,22 +2337,19 @@ type membershipsResponse struct {
 // ============================================================================
 
 // swagger:route GET /merge merge getMerge
-// Get merge requests
+// Get a merge offer
 //
-// Returns pending merge requests for moderator review
-//
-// security:
-// - BearerAuth: []
+// Gets a merge offer through the link of one of its accounts (id and the key from the link as uid; no login). Says which account the link is for (you), when the first yes came (agreed), when the merge will happen if nobody says no (mergeon), whether a volunteer will decide instead (referred), who said yes (agreedby: you, other or unknown), and whether it was accepted or turned down.
 //
 // Responses:
 //
 //	200: genericResponse
-//	401: errorResponse
+//	404: errorResponse
 
 // swagger:route PUT /merge merge createMerge
-// Create merge request
+// Create a merge offer
 //
-// Creates a new merge request to combine two users
+// Creates a merge offer for two accounts and emails each account its own link. Nothing merges until the accounts answer.
 //
 // security:
 // - BearerAuth: []
@@ -2365,23 +2361,21 @@ type membershipsResponse struct {
 //	401: errorResponse
 
 // swagger:route POST /merge merge postMerge
-// Action merge request
+// Answer a merge offer
 //
-// Approves or rejects a merge request
-//
-// security:
-// - BearerAuth: []
+// Answers a merge offer from the link in the email (no login). Accept: the first yes is recorded and the other account is asked, with a week to say no; a yes from the other account merges at once. Reject: final, from either account. Complete: the batch only, a week after the other account was asked. Approve and Decline: a signed-in moderator who may merge the two accounts, on an offer that waits for a volunteer because the other account can't be emailed.
 //
 // Responses:
 //
 //	200: successResponse
 //	400: errorResponse
-//	401: errorResponse
+//	404: errorResponse
+//	409: errorResponse
 
 // swagger:route DELETE /merge merge deleteMerge
-// Delete merge request
+// Mark related accounts as dealt with
 //
-// Deletes a merge request
+// Marks two related accounts as dealt with, so they are not suggested again.
 //
 // security:
 // - BearerAuth: []
@@ -3462,7 +3456,7 @@ type storyResponse struct {
 // swagger:route GET /modtools/systemlogs systemlogs getSystemLogs
 // Get system logs
 //
-// Returns system logs (moderator only)
+// Returns system logs (Support and Admin only)
 //
 // security:
 // - BearerAuth: []
@@ -3484,7 +3478,7 @@ type systemLogsResponse struct {
 // swagger:route GET /modtools/systemlogs/counts systemlogs getSystemLogCounts
 // Get log counts by subtype
 //
-// Returns counts of logs grouped by subtype using Loki metric queries (moderator only)
+// Returns counts of logs grouped by subtype using Loki metric queries (Support and Admin only)
 //
 // security:
 // - BearerAuth: []
@@ -3859,54 +3853,6 @@ type userResponse struct {
 //
 //	200: successResponse
 //	401: errorResponse
-
-// ============================================================================
-// Visualise
-// ============================================================================
-
-// swagger:route GET /visualise visualise getVisualise
-// Get visualisation data
-//
-// Returns items given/taken with locations and user icons for homepage map
-//
-// Parameters:
-//   + name: swlat
-//     in: query
-//     description: Southwest latitude
-//     required: true
-//     type: number
-//   + name: swlng
-//     in: query
-//     description: Southwest longitude
-//     required: true
-//     type: number
-//   + name: nelat
-//     in: query
-//     description: Northeast latitude
-//     required: true
-//     type: number
-//   + name: nelng
-//     in: query
-//     description: Northeast longitude
-//     required: true
-//     type: number
-//   + name: limit
-//     in: query
-//     description: Max results (default 5)
-//     required: false
-//     type: integer
-//
-// Responses:
-//
-//	200: visualiseResponse
-//
-// visualiseResponse is the response for visualisation data
-// swagger:response visualiseResponse
-type visualiseResponse struct {
-	// Visualise result
-	// in:body
-	Body visualise.VisualiseResult
-}
 
 // ============================================================================
 // Volunteering

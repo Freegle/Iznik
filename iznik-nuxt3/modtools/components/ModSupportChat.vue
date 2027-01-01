@@ -1,5 +1,5 @@
 <template>
-  <div v-if="chat" class="layout">
+  <div v-if="chat" class="layout" data-ux-label="Support chat">
     <div class="type">
       <v-icon
         v-if="chat.chattype === 'User2User'"

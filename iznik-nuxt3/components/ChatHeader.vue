@@ -23,7 +23,12 @@
             <nuxt-link no-prefetch to="/help">Help</nuxt-link>.
           </div>
         </div>
-        <b-button variant="secondary" size="sm" @click="showhide">
+        <b-button
+          variant="secondary"
+          size="sm"
+          data-label="Hide"
+          @click="showhide"
+        >
           <span class="d-none d-md-inline">Hide chat</span>
           <span class="d-inline d-md-none">Hide</span>
         </b-button>
@@ -46,6 +51,7 @@
             is-thumbnail
             size="xl"
             border
+            data-label="Info"
             @click="showInfo"
           />
         </div>
@@ -104,6 +110,7 @@
       <div
         v-if="aboutthem && !collapsed"
         class="d-none d-md-flex"
+        data-label="Info"
         @click="showInfo"
       >
         <div>"</div>
@@ -116,6 +123,7 @@
         v-if="unseen"
         variant="white"
         class="ms-1 d-none d-md-block"
+        data-label="Mark read"
         @click="markRead"
       >
         Mark read
@@ -132,6 +140,7 @@
             v-if="unseen"
             variant="white"
             class="d-none d-md-block me-2"
+            data-label="Mark read"
             @click="markRead"
           >
             Mark read
@@ -147,6 +156,7 @@
               v-b-tooltip="'Show the full profile for this freegler'"
               variant="secondary"
               class="d-none d-md-block"
+              data-label="Info"
               @click="showInfo"
             >
               View profile
@@ -156,6 +166,7 @@
               variant="link"
               size="sm"
               class="d-block d-md-none"
+              data-label="Info"
               @click="showInfo"
             >
               <span class="d-none d-md-block"> View profile </span>
@@ -168,6 +179,7 @@
                 v-b-tooltip="'Unhide this chat'"
                 variant="secondary"
                 class="d-none d-md-block"
+                data-label="Unhide"
                 @click="unhide"
               >
                 <span class="d-none d-md-block"> Unhide chat </span>
@@ -178,6 +190,7 @@
                 variant="link"
                 size="sm"
                 class="d-block d-md-none"
+                data-label="Unhide"
                 @click="unhide"
               >
                 Unhide chat
@@ -190,6 +203,7 @@
                 "
                 variant="secondary"
                 class="d-none d-md-block"
+                data-label="Hide"
                 @click="showhide"
               >
                 <span class="d-none d-md-block"> Hide chat </span>
@@ -202,6 +216,7 @@
                 variant="link"
                 size="sm"
                 class="d-block d-md-none"
+                data-label="Hide"
                 @click="showhide"
               >
                 <span class="d-none d-md-block"> Hide chat </span>
@@ -213,6 +228,7 @@
         <div
           v-if="!collapsed"
           class="d-none d-md-flex flex-column justify-content-around clickme"
+          data-label="Collapse"
           @click="collapsed = true"
         >
           <v-icon
@@ -233,6 +249,7 @@
                 v-b-tooltip="'Allow this freegler to talk to you.'"
                 variant="secondary"
                 class="d-none d-md-block"
+                data-label="Unhide"
                 @click="unhide"
               >
                 Unblock
@@ -242,6 +259,7 @@
                 variant="link"
                 size="sm"
                 class="d-block d-md-none"
+                data-label="Unhide"
                 @click="unhide"
               >
                 Unblock
@@ -252,6 +270,7 @@
                 v-b-tooltip="'Block this freegler from talking to you.'"
                 variant="secondary"
                 class="d-none d-md-block"
+                data-label="Block"
                 @click="showblock"
               >
                 Block
@@ -261,6 +280,7 @@
                 variant="link"
                 size="sm"
                 class="d-block d-md-none"
+                data-label="Block"
                 @click="showblock"
               >
                 Block
@@ -276,6 +296,7 @@
               v-b-tooltip="'Report this chat to the volunteers'"
               variant="secondary"
               class="d-none d-md-block"
+              data-label="Report"
               @click="report"
             >
               Report
@@ -284,6 +305,7 @@
               variant="link"
               size="sm"
               class="d-block d-md-none"
+              data-label="Report"
               @click="report"
             >
               Report
@@ -294,6 +316,7 @@
       <div
         v-if="aboutthem && !collapsed"
         class="d-flex d-md-none"
+        data-label="Info"
         @click="showInfo"
       >
         <div>"</div>
@@ -305,6 +328,7 @@
       <div
         v-if="collapsed"
         class="d-flex justify-content-around clickme collapsedbutton w-100"
+        data-label="Expand"
         @click="collapsed = false"
       >
         <v-icon

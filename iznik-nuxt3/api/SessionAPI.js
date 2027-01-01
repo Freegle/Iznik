@@ -54,10 +54,11 @@ export default class SessionAPI extends BaseAPI {
     )
   }
 
-  logout() {
+  logout(pushid = null) {
     // Use a dedicated AbortController so this call is not killed by
-    // enterLogoutMode() which aborts the global controller.
-    return this.$delv2('/session', null, true, {
+    // enterLogoutMode() which aborts the global controller. The app sends its push
+    // token so the server stops sending this member's notifications to this phone.
+    return this.$delv2('/session', pushid ? { pushid } : null, true, {
       ownAbortController: new AbortController(),
     })
   }
@@ -83,10 +84,11 @@ export default class SessionAPI extends BaseAPI {
     return this.$patchv2('/session', { deleted: null })
   }
 
-  related(userlist) {
+  // The accounts this browser has been signed in to, as { id, proof }.
+  related(accounts) {
     return this.$postv2('/session', {
       action: 'Related',
-      userlist,
+      related: accounts,
     })
   }
 }

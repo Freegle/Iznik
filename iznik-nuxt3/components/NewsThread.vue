@@ -14,6 +14,20 @@
             <span v-else>the system</span>
             and is only visible to volunteers and the person who posted it.
           </div>
+          <!-- The server sets reported only for ChitChat volunteers. -->
+          <div v-if="newsfeed.reported" class="text-danger small mb-1">
+            Someone reported this, so it is hidden from ChitChat until a
+            volunteer puts it back.
+            <b-button
+              variant="white"
+              size="sm"
+              class="ms-1"
+              :disabled="puttingBack"
+              @click="putBack"
+            >
+              Put back
+            </b-button>
+          </div>
           <!-- Volunteers only. Names one of the poster's own live posts, so it
                must never render for other members; the server also refuses the
                request for them. -->
@@ -63,7 +77,7 @@
                 Open in new window
               </b-dropdown-item>
               <b-dropdown-item
-                v-if="myid === parseInt(newsfeed.userid) || mod"
+                v-if="canChange"
                 :b-v-modal="'newsEdit' + newsfeed?.id"
                 @click="show"
               >
@@ -129,10 +143,7 @@
               >
                 Unhide this thread
               </b-dropdown-item>
-              <b-dropdown-item
-                v-if="myid === parseInt(newsfeed.userid) || mod"
-                @click="deleteIt"
-              >
+              <b-dropdown-item v-if="canChange" @click="deleteIt">
                 Delete this thread
               </b-dropdown-item>
               <b-dropdown-item
@@ -530,6 +541,16 @@ const mod = computed(() => {
   )
 })
 
+// Who can edit or delete this thread, as the API decides it (newsfeed.canModifyPost). A Freegle
+// alert is shown to everybody, so beyond its author only ChitChat moderators can.
+const canChange = computed(() => {
+  if (myid.value === parseInt(newsfeed.value?.userid)) {
+    return true
+  }
+
+  return newsfeed.value?.type === 'Alert' ? chitChatMod.value : mod.value
+})
+
 const backgroundColor = computed(() => {
   return elementBackgroundColor[newsfeed.value?.type] || 'card__default'
 })
@@ -866,6 +887,18 @@ async function createStory() {
 
 async function unhide() {
   await newsfeedStore.unhide(props.id)
+}
+
+const puttingBack = ref(false)
+
+async function putBack() {
+  puttingBack.value = true
+
+  try {
+    await newsfeedStore.putBack(props.id)
+  } finally {
+    puttingBack.value = false
+  }
 }
 
 async function hide() {

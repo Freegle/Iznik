@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"fmt"
 	"io"
 	stdlog "log"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"github.com/freegle/iznik-server-go/forumreply"
 	"github.com/freegle/iznik-server-go/housekeeper"
 	log2 "github.com/freegle/iznik-server-go/log"
+	"github.com/freegle/iznik-server-go/loginbackoff"
 	"github.com/freegle/iznik-server-go/maildeferral"
 	"github.com/freegle/iznik-server-go/queue"
 	sentrylogpackage "github.com/freegle/iznik-server-go/sentrylog"
@@ -294,6 +294,16 @@ type AppleCredentials struct {
 	AuthorizationCode string `json:"authorizationCode"`
 }
 
+// RelatedAccount is an account the browser has been signed in to before, with the proof it was given
+// then (auth.SignInProof). Without the proof it is only an id, which anybody can read.
+type RelatedAccount struct {
+	ID    FlexUint64 `json:"id"`
+	Proof string     `json:"proof"`
+}
+
+// maxRelatedAccounts is as many accounts as the browser keeps (addRelatedUser in stores/auth.js).
+const maxRelatedAccounts = 10
+
 // PostSessionRequest covers all fields used across session POST actions.
 type PostSessionRequest struct {
 	Action           string           `json:"action"`
@@ -301,7 +311,7 @@ type PostSessionRequest struct {
 	Password         string           `json:"password"`
 	U                FlexUint64       `json:"u"`
 	K                string           `json:"k"`
-	Userlist         []uint64         `json:"userlist"`
+	Related          []RelatedAccount `json:"related"`
 	Partner          string           `json:"partner"`
 	ID               uint64           `json:"id"`
 	GoogleLogin      bool             `json:"googlelogin"`
@@ -333,7 +343,7 @@ func PostSession(c *fiber.Ctx) error {
 	case "Forget":
 		return handleForget(c, req.Partner, req.ID)
 	case "Related":
-		return handleRelated(c, req.Userlist)
+		return handleRelated(c, req.Related)
 	default:
 		// No action means login attempt.
 		if req.GoogleLogin && req.GoogleJWT != "" {
@@ -347,7 +357,7 @@ func PostSession(c *fiber.Ctx) error {
 		}
 		if req.AppleLogin && req.AppleCredentials.IdentityToken != "" {
 			creds := req.AppleCredentials
-			return handleAppleLogin(c, creds.IdentityToken, creds.User, creds.Email, creds.GivenName, creds.FamilyName)
+			return handleAppleLogin(c, creds.IdentityToken, creds.Email, creds.GivenName, creds.FamilyName)
 		}
 		if req.Email != "" && req.Password != "" {
 			return handleEmailPasswordLogin(c, req.Email, req.Password)
@@ -429,16 +439,6 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		}
 	}
 
-	// Get or create the auto-login key for this user.
-	key, err := getOrCreateLoginKey(userID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to generate login key")
-	}
-
-	// Build the auto-login URL: /settings?u={id}&k={key}&src=forgotpass
-	userSite := os.Getenv("USER_SITE")
-	resetURL := fmt.Sprintf("https://%s/settings?u=%d&k=%s&src=forgotpass", userSite, userID, key)
-
 	// Send the login link to the address the user actually used. Prefer the
 	// canonical stored form of the matched address; fall back to the typed value.
 	destEmail := match.Email
@@ -446,11 +446,15 @@ func handleLostPassword(c *fiber.Ctx, email string) error {
 		destEmail = email
 	}
 
-	// Queue the forgot-password email.
+	// Queue the forgot-password email, a few times in ten minutes at most. The answer is the same
+	// when it is not sent. The batch makes the login link when it sends it, so the task never holds
+	// the member's login key.
+	if !loginbackoff.MailAllowed(queue.TaskEmailForgotPassword, loginbackoff.UserKey(userID)) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success"})
+	}
 	if err := queue.QueueTask(queue.TaskEmailForgotPassword, map[string]interface{}{
-		"user_id":   userID,
-		"email":     destEmail,
-		"reset_url": resetURL,
+		"user_id": userID,
+		"email":   destEmail,
 	}); err != nil {
 		stdlog.Printf("Failed to queue forgot-password email for user %d: %v", userID, err)
 	}
@@ -490,16 +494,6 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		})
 	}
 
-	// Get or create the auto-login key.
-	key, err := getOrCreateLoginKey(userID)
-	if err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, "Failed to generate login key")
-	}
-
-	// Build the unsubscribe URL: /unsubscribe/{id}?u={id}&k={key}&confirm=1
-	userSite := os.Getenv("USER_SITE")
-	unsubURL := fmt.Sprintf("https://%s/unsubscribe/%d?u=%d&k=%s&confirm=1", userSite, userID, userID, key)
-
 	// Get user's preferred email.
 	var preferredEmail string
 	db.Table("users_emails").Select("email").Where("userid = ?", userID).
@@ -509,11 +503,14 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 		preferredEmail = email
 	}
 
-	// Queue the unsubscribe confirmation email.
+	// Queue the unsubscribe confirmation email, a few times in ten minutes at most. The answer is
+	// the same when it is not sent. The batch makes the link, as for forgot password.
+	if !loginbackoff.MailAllowed(queue.TaskEmailUnsubscribe, loginbackoff.UserKey(userID)) {
+		return c.JSON(fiber.Map{"ret": 0, "status": "Success", "emailsent": true, "unknown": false})
+	}
 	if err := queue.QueueTask(queue.TaskEmailUnsubscribe, map[string]interface{}{
-		"user_id":   userID,
-		"email":     preferredEmail,
-		"unsub_url": unsubURL,
+		"user_id": userID,
+		"email":   preferredEmail,
 	}); err != nil {
 		stdlog.Printf("Failed to queue unsubscribe email for user %d: %v", userID, err)
 	}
@@ -526,54 +523,6 @@ func handleUnsubscribe(c *fiber.Ctx, email string) error {
 	})
 }
 
-// getOrCreateLoginKey retrieves or creates a 32-char hex auto-login key
-// stored in users_logins with type='Link'.
-func getOrCreateLoginKey(userID uint64) (string, error) {
-	db := database.DBConn
-
-	// Check for existing key.
-	var existingKey string
-	db.Table("users_logins").Select("credentials").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_LINK).
-		Limit(1).Scan(&existingKey)
-
-	if existingKey != "" {
-		return existingKey, nil
-	}
-
-	// Generate a new 32-char hex key (16 random bytes → 32 hex chars).
-	newKey := utils.RandomHex(16)
-
-	// Insert the login key. Use uid=userid as a unique identifier.
-	// Golden column order (userid,
-	// type, uid, credentials) is not alphabetical, but normaliseColumnOrder
-	// sorted both sides' columns together with their values before comparing
-	// (the retired ormharness's normalise_test.go
-	// TestNormaliseColumnOrder_Insert, removed in d22ba1d6c), so the
-	// map-Create reorder is harmless.
-	res := db.Table("users_logins").Create(map[string]interface{}{
-		"userid":      userID,
-		"type":        utils.LOGIN_TYPE_LINK,
-		"uid":         fmt.Sprintf("%d", userID),
-		"credentials": newKey,
-	})
-
-	if res.Error != nil {
-		// Most likely we lost a check-then-insert race on the (userid, type)
-		// unique key against a concurrent request. Our key was never stored, so
-		// returning it would hand out a dead link - return the winner's instead.
-		db.Table("users_logins").Select("credentials").Where("userid = ? AND type = ?", userID, utils.LOGIN_TYPE_LINK).
-			Limit(1).Scan(&existingKey)
-
-		if existingKey != "" {
-			return existingKey, nil
-		}
-
-		return "", res.Error
-	}
-
-	return newKey, nil
-}
-
 // Delegated to auth package to break circular dependency with user package.
 
 // handleEmailPasswordLogin authenticates via email and sha1-hashed password.
@@ -581,7 +530,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 	db := database.DBConn
 
 	// The address is checked before anything is looked up, the account once we know whose it is.
-	if held, err := loginHeldBack(c, ""); held {
+	if held, err := loginbackoff.HeldBack(c, ""); held {
 		return err
 	}
 
@@ -596,7 +545,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 		Scan(&userID)
 
 	if userID == 0 {
-		loginFailed(c, "")
+		loginbackoff.Failed(c, "")
 
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"ret":    2,
@@ -606,13 +555,13 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 
 	// Counted against the member, not the address typed, so each of a member's addresses and their
 	// login link share one count, and two spellings the database treats as one address do too.
-	accountKey := loginUserKey(userID)
-	if held, err := loginHeldBack(c, accountKey); held {
+	accountKey := loginbackoff.UserKey(userID)
+	if held, err := loginbackoff.HeldBack(c, accountKey); held {
 		return err
 	}
 
 	if !auth.VerifyPassword(userID, password) {
-		loginFailed(c, accountKey)
+		loginbackoff.Failed(c, accountKey)
 
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"ret":    3,
@@ -625,7 +574,7 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
 
-	loginSucceeded(accountKey)
+	loginbackoff.Succeeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
@@ -639,9 +588,18 @@ func handleEmailPasswordLogin(c *fiber.Ctx, email string, password string) error
 func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	db := database.DBConn
 
-	accountKey := loginUserKey(uid)
-	if held, err := loginHeldBack(c, accountKey); held {
-		return err
+	// A link key is long and random, so it is not guessed one member at a time. Its failures count
+	// against the address only: counting them against the member would let anybody keep a member
+	// out of password login, and out of the Forgot password link, by sending wrong keys. A right key
+	// is never held back.
+	accountKey := loginbackoff.UserKey(uid)
+	linkFailed := func(status int, ret int, text string) error {
+		if held, err := loginbackoff.HeldBack(c, ""); held {
+			return err
+		}
+		loginbackoff.Failed(c, "")
+
+		return c.Status(status).JSON(fiber.Map{"ret": ret, "status": text})
 	}
 
 	// Verify the user exists. Deleted users can still log in so they see the
@@ -659,12 +617,7 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 	}
 
 	if target.ID == 0 {
-		loginFailed(c, accountKey)
-
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"ret":    2,
-			"status": "Unknown user.",
-		})
+		return linkFailed(fiber.StatusNotFound, 2, "Unknown user.")
 	}
 
 	// Verify the link key.
@@ -673,12 +626,7 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		Limit(1).Scan(&storedKey)
 
 	if storedKey == "" || subtle.ConstantTimeCompare([]byte(storedKey), []byte(key)) != 1 {
-		loginFailed(c, accountKey)
-
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"ret":    3,
-			"status": "Invalid key.",
-		})
+		return linkFailed(fiber.StatusForbidden, 3, "Invalid key.")
 	}
 
 	// A member who came through TrashNothing never logs in here: their actions
@@ -694,12 +642,15 @@ func handleLinkLogin(c *fiber.Ctx, uid uint64, key string) error {
 		})
 	}
 
+	// Proving the address ends any session made by posting without signing in.
+	auth.EndUnprovenSessions(uid)
+
 	persistent, jwtString, err := auth.CreateSessionAndJWT(c, uid, auth.LoginMethodLink)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, "Failed to create session")
 	}
 
-	loginSucceeded(accountKey)
+	loginbackoff.Succeeded(accountKey)
 
 	return c.JSON(fiber.Map{
 		"ret":        0,
@@ -715,12 +666,16 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 	db := database.DBConn
 
 	if partner != "" {
-		// Partner flow: a partner service can delete users it manages.
-		var partnerID uint64
-		db.Table("partners_keys").Select("id").Where("`key` = ?", partner).Scan(&partnerID)
+		// Partner flow: a partner service can delete users it manages. Only LoveJunk's accounts
+		// (ljuserid) can be deleted this way, so only LoveJunk's key may do it.
+		partnerID, partnerName, _, _ := user.ValidatePartnerKey(db, partner)
 
 		if partnerID == 0 {
 			return fiber.NewError(fiber.StatusForbidden, "Invalid partner key")
+		}
+
+		if !user.IsLoveJunkPartner(partnerName) {
+			return fiber.NewError(fiber.StatusForbidden, "This partner cannot delete accounts")
 		}
 
 		if targetID == 0 {
@@ -869,8 +824,10 @@ func handleForget(c *fiber.Ctx, partner string, targetID uint64) error {
 	})
 }
 
-// handleRelated records related users.
-func handleRelated(c *fiber.Ctx, userlist []uint64) error {
+// handleRelated records that one browser has been signed in to the member's account and to others.
+// ModTools shows moderators the pair as "signed in from the same browser", so only accounts the browser
+// can prove it was signed in to count. An older app sends ids alone, and nothing is recorded for them.
+func handleRelated(c *fiber.Ctx, accounts []RelatedAccount) error {
 	myid := user.WhoAmI(c)
 	if myid == 0 {
 		return fiber.NewError(fiber.StatusUnauthorized, "Not logged in")
@@ -878,9 +835,14 @@ func handleRelated(c *fiber.Ctx, userlist []uint64) error {
 
 	db := database.DBConn
 
+	if len(accounts) > maxRelatedAccounts {
+		accounts = accounts[:maxRelatedAccounts]
+	}
+
 	// Insert related records for each pair.
-	for _, otherID := range userlist {
-		if otherID != myid && otherID > 0 {
+	for _, account := range accounts {
+		otherID := uint64(account.ID)
+		if otherID != myid && auth.ValidSignInProof(otherID, account.Proof) {
 			db.Table("users_related").Clauses(clause.Insert{Modifier: "IGNORE"}).
 				Create(map[string]interface{}{"user1": myid, "user2": otherID})
 		}
@@ -1962,6 +1924,8 @@ func GetSession(c *fiber.Ctx) error {
 		"emails":     emails,
 		"persistent": persistent,
 		"jwt":        jwtString,
+		// For the browser to keep: see handleRelated.
+		"signinproof": auth.SignInProof(myid),
 	}
 
 	if work != nil {
@@ -2116,24 +2080,54 @@ func PatchSession(c *fiber.Ctx) error {
 	// PHP User::confirmEmail() implementation.
 	if req.Key != nil && *req.Key != "" {
 		type EmailRecord struct {
-			ID     uint64 `gorm:"column:id"`
-			UserID uint64 `gorm:"column:userid"`
-			Email  string `gorm:"column:email"`
+			ID          uint64 `gorm:"column:id"`
+			UserID      uint64 `gorm:"column:userid"`
+			Email       string `gorm:"column:email"`
+			Validatekey string `gorm:"column:validatekey"`
+			Fresh       bool   `gorm:"column:fresh"`
 		}
 
-		var emails []EmailRecord
-		// SECURITY: reject keys older than 7 days so a validatekey is not an indefinitely-valid
-		// bearer credential (it can trigger an account merge below). NULL validatetime (legacy rows
-		// predating this) stays accepted for compatibility; new keys always set it.
-		db.Table("users_emails").Select("id, userid, email").
-			Where("validatekey = ? AND (validatetime IS NULL OR validatetime > NOW() - INTERVAL 7 DAY)", *req.Key).
-			Scan(&emails)
-
-		if len(emails) == 0 {
+		// A key that matches no row: unknown, or spent by confirming. The confirm page offers to send a
+		// new link when it gets this, or says all is well when no address is waiting.
+		keyNotFound := func() error {
 			return c.JSON(fiber.Map{
 				"ret":    11,
 				"status": "Validation key not found",
 			})
+		}
+
+		// The key exists but cannot be used. The page shows the message, and does not mistake this
+		// for a link that was used already.
+		outOfDate := func() error {
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOutOfDate)
+		}
+
+		var emails []EmailRecord
+		db.Table("users_emails").Select("id, userid, email, validatekey, COALESCE(validatetime > NOW() - INTERVAL 7 DAY, 0) AS fresh").
+			Where("validatekey = ?", *req.Key).
+			Scan(&emails)
+
+		if len(emails) == 0 {
+			return keyNotFound()
+		}
+
+		// SECURITY: reject keys older than 7 days, or undated, so a validatekey is not an
+		// indefinitely-valid bearer credential (it can trigger an account merge below).
+		if !emails[0].Fresh {
+			return outOfDate()
+		}
+
+		// SECURITY: the key shows that somebody can read mail at the address. It does not show that
+		// the member signed in here is the one who asked to add it, so the key says who that was
+		// and is good for nobody else.
+		key, ok := user.ParseEmailConfirmKey(emails[0].Validatekey)
+		if !ok {
+			return outOfDate()
+		}
+		if key.RequesterID != myid {
+			stdlog.Printf("User %d opened an email confirmation link that user %d asked for: refused", myid, key.RequesterID)
+
+			return fiber.NewError(fiber.StatusForbidden, user.MsgConfirmKeyOtherAccount)
 		}
 
 		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
@@ -2148,10 +2142,26 @@ func PatchSession(c *fiber.Ctx) error {
 			}
 		}
 
+		// SECURITY: the email named the account that had the address, if any. If the address has
+		// gone to another account since, whoever has it now was told nothing, so a new link is
+		// needed.
 		for _, mail := range emails {
-			if mail.UserID != 0 && mail.UserID != myid {
-				// The address belongs to another account, so the member has
-				// proved both are theirs. Merge the other account into this
+			if !key.StillHolds(mail.UserID) {
+				stdlog.Printf("User %d opened a confirmation link for address row %d, now held by user %d rather than %d: refused", myid, mail.ID, mail.UserID, key.HolderID)
+
+				return outOfDate()
+			}
+		}
+
+		for _, mail := range emails {
+			if mail.UserID != 0 && mail.UserID != myid && !(key.MayJoin && user.MayJoinByConfirm(myid, mail.UserID)) {
+				// The email said the address would only move, or the other account has a higher
+				// system role than this one, which a join would give this member. The address
+				// moves below and nothing is joined, as when two accounts may not be merged.
+				stdlog.Printf("User %d confirmed address row %d, held by user %d: moved without joining", myid, mail.ID, mail.UserID)
+			} else if mail.UserID != 0 && mail.UserID != myid {
+				// The member asked for this from here, and the mailbox of the other account has
+				// agreed to it, so both are theirs. Merge the other account into this
 				// one through the same function the moderator merge uses, so
 				// it moves the same tables, deletes the other account and
 				// writes the same two "Merged" log rows, with the member as
@@ -2284,8 +2294,7 @@ func PatchSession(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			salt := auth.GetPasswordSalt()
-			hashed := auth.HashPassword(*req.Password, salt)
+			hashed, salt := auth.NewPasswordCredentials(*req.Password)
 			uid := strconv.FormatUint(myid, 10)
 			db.Table("users_logins").Clauses(clause.OnConflict{
 				DoUpdates: clause.Assignments(map[string]interface{}{"credentials": hashed, "salt": salt}),
@@ -2350,20 +2359,24 @@ func PatchSession(c *fiber.Ctx) error {
 		// "check your mailbox" modal.
 		wg.Wait()
 
-		// A TrashNothing address belongs to the account holding the TN id TrashNothing names for
-		// it, so nobody adds one here. Refused before any mail is sent, with a reason to show.
-		if user.IsTNAddress(*req.Email) {
+		address := user.CleanEmailAddress(*req.Email)
+
+		// Refused before any mail is sent, with a reason to show.
+		if refusal := user.AddressRefusal(db, address); refusal != "" {
 			return c.JSON(fiber.Map{
 				"ret":    12,
-				"status": user.MsgTNAddressRefused,
+				"status": refusal,
 			})
 		}
 
-		if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
-			"user_id": myid,
-			"email":   strings.TrimSpace(*req.Email),
-		}); err != nil {
-			stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
+		// A few times in ten minutes at most, for the member and for the address.
+		if loginbackoff.MailAllowed(queue.TaskEmailVerify, loginbackoff.UserKey(myid), "email:"+strings.ToLower(address)) {
+			if err := queue.QueueTask(queue.TaskEmailVerify, map[string]interface{}{
+				"user_id": myid,
+				"email":   address,
+			}); err != nil {
+				stdlog.Printf("Failed to queue email verify for user %d: %v", myid, err)
+			}
 		}
 
 		return c.JSON(fiber.Map{
@@ -2521,6 +2534,16 @@ func DeleteSession(c *fiber.Ctx) error {
 		// than evict the user from every device and app (Discourse #9748).
 
 		logLogout(c, myid, sessionId, series)
+
+		// The app sends its push token, so this phone stops getting this member's notifications.
+		// Only that token, and only for this member: their other devices are not touched. An old app
+		// sends none.
+		var body struct {
+			Pushid string `json:"pushid"`
+		}
+		if len(c.Body()) > 0 && json.Unmarshal(c.Body(), &body) == nil && body.Pushid != "" {
+			db.Table("users_push_notifications").Where("userid = ? AND subscription = ?", myid, body.Pushid).Delete(nil)
+		}
 	}
 
 	return c.JSON(fiber.Map{

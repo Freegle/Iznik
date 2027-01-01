@@ -20,18 +20,29 @@ func generateTestUID() string {
 	return hex.EncodeToString(b)
 }
 
+// createTestMerge makes an offer as CreateMerge does, and returns its id and its secret.
 func createTestMerge(t *testing.T, user1 uint64, user2 uint64, offeredby uint64) (uint64, string) {
-	db := database.DBConn
-	uid := generateTestUID()
+	return insertTestMerge(t, "secret", user1, user2, offeredby)
+}
 
-	result := db.Exec("INSERT INTO merges (user1, user2, offeredby, uid) VALUES (?, ?, ?, ?)",
-		user1, user2, offeredby, uid)
+// createOldTestMerge makes an offer from before links had their own keys, and returns its id and the
+// key that both accounts were sent.
+func createOldTestMerge(t *testing.T, user1 uint64, user2 uint64, offeredby uint64) (uint64, string) {
+	return insertTestMerge(t, "uid", user1, user2, offeredby)
+}
+
+func insertTestMerge(t *testing.T, column string, user1 uint64, user2 uint64, offeredby uint64) (uint64, string) {
+	db := database.DBConn
+	value := generateTestUID()
+
+	result := db.Exec("INSERT INTO merges (user1, user2, offeredby, "+column+") VALUES (?, ?, ?, ?)",
+		user1, user2, offeredby, value)
 	assert.NoError(t, result.Error)
 
 	var id uint64
-	db.Raw("SELECT id FROM merges WHERE uid = ? ORDER BY id DESC LIMIT 1", uid).Scan(&id)
+	db.Raw("SELECT id FROM merges WHERE "+column+" = ? ORDER BY id DESC LIMIT 1", value).Scan(&id)
 	assert.Greater(t, id, uint64(0))
-	return id, uid
+	return id, value
 }
 
 func TestGetMerge(t *testing.T) {
@@ -40,7 +51,8 @@ func TestGetMerge(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
+	uid := accountKey(mergeID, secret, user1ID)
 
 	// GET with valid id and uid.
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/merge?id=%d&uid=%s", mergeID, uid), nil)
@@ -54,7 +66,7 @@ func TestGetMerge(t *testing.T) {
 
 	mergeData := result["merge"].(map[string]interface{})
 	assert.Equal(t, float64(mergeID), mergeData["id"])
-	assert.Equal(t, uid, mergeData["uid"])
+	assert.Equal(t, uid, mergeData["uid"], "the key it was called with")
 	assert.Contains(t, mergeData, "user1")
 	assert.Contains(t, mergeData, "user2")
 
@@ -100,12 +112,11 @@ func TestCreateMerge(t *testing.T) {
 	json2.Unmarshal(rsp(resp), &result)
 	assert.Equal(t, float64(0), result["ret"])
 	assert.Greater(t, result["id"].(float64), float64(0))
-	assert.NotEmpty(t, result["uid"])
 }
 
 // A merge offer, once accepted, merges the two accounts, so offering one follows the moderator
-// merge rules: the moderator must moderate both accounts, either may be their own, and neither may
-// be an Admin or Support account.
+// merge rules: the moderator must moderate both accounts, and neither may be their own or an Admin or
+// Support account.
 func TestCreateMergeByModeratorFollowsTheModeratorMergeRules(t *testing.T) {
 	prefix := uniquePrefix("MergeCrtRules")
 	db := database.DBConn
@@ -136,14 +147,14 @@ func TestCreateMergeByModeratorFollowsTheModeratorMergeRules(t *testing.T) {
 	assert.Equal(t, 403, offer(memberA, adminID), "an Admin account")
 	assert.Equal(t, 403, offer(adminID, memberA), "an Admin account, either way round")
 	assert.Equal(t, 403, offer(memberA, outsider), "an account the moderator does not moderate")
+	assert.Equal(t, 403, offer(memberA, modID), "the moderator's own account with a member")
+	assert.Equal(t, 403, offer(modID, memberB), "the moderator's own account, either way round")
 
 	var offers int64
 	db.Raw("SELECT COUNT(*) FROM merges WHERE offeredby = ?", modID).Scan(&offers)
 	assert.Equal(t, int64(0), offers, "a refused offer leaves no merge row to accept")
 
 	assert.Equal(t, 200, offer(memberA, memberB), "two members of the moderator's community")
-	assert.Equal(t, 200, offer(memberA, modID), "the moderator's own account with a member")
-	assert.Equal(t, 200, offer(modID, memberB), "the moderator's own account, either way round")
 }
 
 func TestCreateMergeNotMod(t *testing.T) {
@@ -167,10 +178,10 @@ func TestPostMergeAccept(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
 
-	body := fmt.Sprintf(`{"id":%d,"uid":"%s","user1":%d,"user2":%d,"action":"Accept"}`,
-		mergeID, uid, user1ID, user2ID)
+	body := fmt.Sprintf(`{"id":%d,"uid":"%s","user1":%d,"user2":%d,"action":"Accept","waits":true}`,
+		mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID)
 	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
@@ -180,16 +191,19 @@ func TestPostMergeAccept(t *testing.T) {
 	json2.Unmarshal(rsp(resp), &result)
 	assert.Equal(t, float64(0), result["ret"])
 
-	// Verify accepted is set.
+	// An old link counts as one of the two accounts: the yes is recorded and nothing merges yet.
+	assert.Equal(t, true, result["waiting"])
 	db := database.DBConn
-	var accepted *string
-	db.Raw("SELECT accepted FROM merges WHERE id = ?", mergeID).Scan(&accepted)
-	assert.NotNil(t, accepted)
+	var agreed *string
+	db.Raw("SELECT agreed FROM merges WHERE id = ?", mergeID).Scan(&agreed)
+	assert.NotNil(t, agreed)
+	assert.True(t, userExists(user1ID))
+	assert.True(t, userExists(user2ID))
 }
 
 // postMergeAction sends the member's answer to a merge offer, as the /merge page does.
 func postMergeAction(t *testing.T, mergeID uint64, uid string, keep uint64, other uint64, action string) int {
-	body := fmt.Sprintf(`{"id":%d,"uid":"%s","user1":%d,"user2":%d,"action":"%s"}`,
+	body := fmt.Sprintf(`{"id":%d,"uid":"%s","user1":%d,"user2":%d,"action":"%s","waits":true}`,
 		mergeID, uid, keep, other, action)
 	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -206,10 +220,10 @@ func TestPostMergeAcceptMergesTheAccounts(t *testing.T) {
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	db := database.DBConn
 
-	mergeID, uid := createTestMerge(t, offered1, offered2, modID)
+	mergeID, secret := createTestMerge(t, offered1, offered2, modID)
 
-	// The member keeps the second account of the offer.
-	assert.Equal(t, 200, postMergeAction(t, mergeID, uid, offered2, offered1, "Accept"))
+	// Both accounts say yes, and the member keeps the second account of the offer.
+	assert.Equal(t, 200, bothSayYes(t, mergeID, secret, offered2, offered1))
 
 	assert.True(t, userExists(offered2), "the chosen account is kept")
 	assert.False(t, userExists(offered1), "the other account is merged away")
@@ -223,7 +237,7 @@ func TestPostMergeAcceptMergesTheAccounts(t *testing.T) {
 	assert.NotNil(t, findLog(db, "User", "Merged", offered2), "a Merged log row for the kept account")
 
 	// The link in the email cannot be used a second time.
-	assert.Equal(t, 409, postMergeAction(t, mergeID, uid, offered1, offered2, "Accept"))
+	assert.Equal(t, 409, postMergeAction(t, mergeID, accountKey(mergeID, secret, offered1), offered1, offered2, "Accept"))
 }
 
 // A TrashNothing member is never merged with a Freegle account, so accepting such an offer is
@@ -235,9 +249,9 @@ func TestPostMergeAcceptRefusesTrashNothingWithFreegle(t *testing.T) {
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	stampTN(tn, 991090)
 
-	mergeID, uid := createTestMerge(t, fd, tn, modID)
+	mergeID, secret := createTestMerge(t, fd, tn, modID)
 
-	assert.Equal(t, 400, postMergeAction(t, mergeID, uid, fd, tn, "Accept"))
+	assert.Equal(t, 400, postMergeAction(t, mergeID, accountKey(mergeID, secret, fd), fd, tn, "Accept"))
 	assert.True(t, userExists(fd))
 	assert.True(t, userExists(tn))
 }
@@ -248,10 +262,10 @@ func TestPostMergeReject(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
 
 	body := fmt.Sprintf(`{"id":%d,"uid":"%s","user1":%d,"user2":%d,"action":"Reject"}`,
-		mergeID, uid, user1ID, user2ID)
+		mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID)
 	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, _ := getApp().Test(req)
@@ -329,7 +343,8 @@ func TestGetMergeReturnsLoginsForBothUsers(t *testing.T) {
 	db.Exec("INSERT INTO users_logins (userid, type, uid) VALUES (?, 'Facebook', ?)",
 		user2ID, fmt.Sprintf("fb-%s-2", prefix))
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
+	uid := accountKey(mergeID, secret, user1ID)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/merge?id=%d&uid=%s", mergeID, uid), nil)
 	resp, _ := getApp().Test(req)
@@ -381,7 +396,8 @@ func TestGetMergeReturnsEmptyLoginsArrayForUserWithoutLogins(t *testing.T) {
 	db := database.DBConn
 	db.Exec("DELETE FROM users_logins WHERE userid IN (?, ?)", user1ID, user2ID)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
+	uid := accountKey(mergeID, secret, user1ID)
 
 	req := httptest.NewRequest("GET", fmt.Sprintf("/api/merge?id=%d&uid=%s", mergeID, uid), nil)
 	resp, _ := getApp().Test(req)
@@ -406,7 +422,7 @@ func TestGetMergeReturnsEmptyLoginsArrayForUserWithoutLogins(t *testing.T) {
 // query string, so it is a JSON string, while the user ids are numbers. With id typed as a plain
 // number in the handler this body was refused as "Missing parameters" for every member.
 func postMergeFromPage(t *testing.T, mergeID uint64, uid string, keep uint64, other uint64, action string) int {
-	body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"%s"}`,
+	body := fmt.Sprintf(`{"id":"%d","uid":"%s","user1":%d,"user2":%d,"action":"%s","waits":true}`,
 		mergeID, uid, keep, other, action)
 	req := httptest.NewRequest("POST", "/api/merge", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -420,15 +436,13 @@ func TestPostMergeAcceptWithStringIdAsSentByThePage(t *testing.T) {
 	offered2 := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, offered1, offered2, modID)
+	mergeID, secret := createTestMerge(t, offered1, offered2, modID)
 
-	assert.Equal(t, 200, postMergeFromPage(t, mergeID, uid, offered1, offered2, "Accept"))
+	assert.Equal(t, 200, postMergeFromPage(t, mergeID, accountKey(mergeID, secret, offered1), offered1, offered2, "Accept"))
 
-	var accepted *string
-	database.DBConn.Raw("SELECT accepted FROM merges WHERE id = ?", mergeID).Scan(&accepted)
-	assert.NotNil(t, accepted, "the offer is stamped accepted")
-	assert.True(t, userExists(offered1), "the chosen account is kept")
-	assert.False(t, userExists(offered2), "the other account is merged away")
+	var agreed *string
+	database.DBConn.Raw("SELECT agreed FROM merges WHERE id = ?", mergeID).Scan(&agreed)
+	assert.NotNil(t, agreed, "the yes is recorded")
 }
 
 func TestPostMergeRejectWithStringIdAsSentByThePage(t *testing.T) {
@@ -437,9 +451,9 @@ func TestPostMergeRejectWithStringIdAsSentByThePage(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
 
-	assert.Equal(t, 200, postMergeFromPage(t, mergeID, uid, user1ID, user2ID, "Reject"))
+	assert.Equal(t, 200, postMergeFromPage(t, mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID, "Reject"))
 
 	var rejected *string
 	database.DBConn.Raw("SELECT rejected FROM merges WHERE id = ?", mergeID).Scan(&rejected)
@@ -457,9 +471,9 @@ func TestPostMergeAcceptRefusesTwoTrashNothingAccounts(t *testing.T) {
 	stampTN(tn1, 991091)
 	stampTN(tn2, 991092)
 
-	mergeID, uid := createTestMerge(t, tn1, tn2, modID)
+	mergeID, secret := createTestMerge(t, tn1, tn2, modID)
 
-	assert.Equal(t, 400, postMergeAction(t, mergeID, uid, tn1, tn2, "Accept"))
+	assert.Equal(t, 400, postMergeAction(t, mergeID, accountKey(mergeID, secret, tn1), tn1, tn2, "Accept"))
 	assert.True(t, userExists(tn1))
 	assert.True(t, userExists(tn2))
 }
@@ -474,9 +488,9 @@ func TestPostMergeAcceptRefusesMemberWhoOptedOut(t *testing.T) {
 	db := database.DBConn
 	db.Exec("UPDATE users SET settings = ? WHERE id = ?", `{"canmerge":false}`, user2ID)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
 
-	assert.Equal(t, 400, postMergeAction(t, mergeID, uid, user1ID, user2ID, "Accept"))
+	assert.Equal(t, 400, postMergeAction(t, mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID, "Accept"))
 	assert.True(t, userExists(user1ID))
 	assert.True(t, userExists(user2ID))
 
@@ -492,9 +506,9 @@ func TestPostMergeRejectAfterAcceptIsRefused(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
-	assert.Equal(t, 200, postMergeFromPage(t, mergeID, uid, user1ID, user2ID, "Accept"))
-	assert.Equal(t, 409, postMergeFromPage(t, mergeID, uid, user1ID, user2ID, "Reject"))
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
+	assert.Equal(t, 200, bothSayYes(t, mergeID, secret, user1ID, user2ID))
+	assert.Equal(t, 409, postMergeFromPage(t, mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID, "Reject"))
 
 	var rejected *string
 	database.DBConn.Raw("SELECT rejected FROM merges WHERE id = ?", mergeID).Scan(&rejected)
@@ -508,9 +522,9 @@ func TestPostMergeAcceptRefusesWhenAnAccountHasGone(t *testing.T) {
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 	missing := uint64(4000000000)
 
-	mergeID, uid := createTestMerge(t, user1ID, missing, modID)
+	mergeID, secret := createTestMerge(t, user1ID, missing, modID)
 
-	assert.Equal(t, 404, postMergeAction(t, mergeID, uid, user1ID, missing, "Accept"))
+	assert.Equal(t, 404, postMergeAction(t, mergeID, accountKey(mergeID, secret, user1ID), user1ID, missing, "Accept"))
 	assert.True(t, userExists(user1ID))
 
 	var accepted *string
@@ -525,8 +539,8 @@ func TestPostMergeAcceptAgainAfterTheMergeIs409NotNotFound(t *testing.T) {
 	user2ID := CreateTestUser(t, prefix+"_u2", utils.SYSTEMROLE_USER)
 	modID := CreateTestUser(t, prefix+"_mod", utils.SYSTEMROLE_USER)
 
-	mergeID, uid := createTestMerge(t, user1ID, user2ID, modID)
-	assert.Equal(t, 200, postMergeFromPage(t, mergeID, uid, user1ID, user2ID, "Accept"))
+	mergeID, secret := createTestMerge(t, user1ID, user2ID, modID)
+	assert.Equal(t, 200, bothSayYes(t, mergeID, secret, user1ID, user2ID))
 	assert.False(t, userExists(user2ID))
-	assert.Equal(t, 409, postMergeFromPage(t, mergeID, uid, user1ID, user2ID, "Accept"))
+	assert.Equal(t, 409, postMergeFromPage(t, mergeID, accountKey(mergeID, secret, user1ID), user1ID, user2ID, "Accept"))
 }

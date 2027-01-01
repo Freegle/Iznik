@@ -175,6 +175,11 @@ describe('GroupSelect', () => {
       expect(wrapper.text()).toContain('-- Systemwide --')
     })
 
+    it('still shows systemwide to a member when it is what is chosen', () => {
+      const wrapper = createWrapper({ systemwide: true, modelValue: -2 })
+      expect(wrapper.text()).toContain('-- Systemwide --')
+    })
+
     it('shows systemwide when user is Support', () => {
       mockMe.value = { id: 1, systemrole: SYSTEMROLE_SUPPORT }
       const wrapper = createWrapper({ systemwide: true })

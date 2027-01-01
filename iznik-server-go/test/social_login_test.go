@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/freegle/iznik-server-go/database"
+	"github.com/freegle/iznik-server-go/session"
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/golang-jwt/jwt/v4"
@@ -191,6 +192,10 @@ func newFacebookMockServer(id, email, firstName, lastName, name string, statusCo
 			w.Write([]byte(`{"error": {"message": "Invalid OAuth access token."}}`))
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/app") {
+			json.NewEncoder(w).Encode(map[string]string{"id": session.OurFacebookAppID})
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]string{
 			"id":         id,
 			"email":      email,
@@ -344,6 +349,7 @@ func TestFacebookLimitedLoginNewUser(t *testing.T) {
 
 	// Create a signed JWT.
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"aud":         session.OurFacebookAppID,
 		"sub":         fbSub,
 		"email":       email,
 		"given_name":  "FB",
@@ -540,6 +546,10 @@ func TestSocialMatchOrCreateTNUser(t *testing.T) {
 func newFacebookMockServerWithPicture(id, email, firstName, lastName, name, pictureURL string, isSilhouette bool) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/app") {
+			json.NewEncoder(w).Encode(map[string]string{"id": session.OurFacebookAppID})
+			return
+		}
 		type pictureInner struct {
 			URL          string `json:"url"`
 			IsSilhouette bool   `json:"is_silhouette"`
@@ -679,6 +689,7 @@ func TestFacebookLimitedLoginSavesProfilePicture(t *testing.T) {
 	defer jwksServer.Close()
 
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"aud":         session.OurFacebookAppID,
 		"sub":         fbSub,
 		"email":       email,
 		"given_name":  "FB",

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -229,4 +230,10 @@ func TestEmbedBatchBadJSON(t *testing.T) {
 	_, err := EmbedBatch([]string{"sofa"})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "unmarshal")
+}
+
+func TestSearchTermIsCut(t *testing.T) {
+	assert.Equal(t, "sofa", SearchTerm("sofa"))
+	long := strings.Repeat("é", MaxSearchChars+50)
+	assert.Equal(t, strings.Repeat("é", MaxSearchChars), SearchTerm(long))
 }

@@ -26,6 +26,7 @@ import (
 	geo "github.com/kellydunn/golang-geo"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 	xurls "mvdan.cc/xurls/v2"
 )
 
@@ -61,6 +62,9 @@ type NewsfeedSummary struct {
 	// inline in the ordinary feed rather than a separate queue, so this has to travel on
 	// the summary too, not just on the full Newsfeed detail. See lockdown.ItemHeld.
 	Lockdownheld bool `json:"lockdownheld" gorm:"-"`
+	// Reported is set only for ChitChat moderators, on a post that a report has taken out of the
+	// feed, so that they can see it and put it back.
+	Reported bool `json:"reported,omitempty"`
 }
 
 func (NewsfeedPreview) TableName() string {
@@ -105,6 +109,7 @@ type Newsfeed struct {
 	Hidden         *time.Time        `json:"hidden"`
 	Hiddenby       uint64            `json:"hiddenby"`
 	Deleted        *time.Time        `json:"deleted"`
+	Reviewrequired bool              `json:"-"`
 	Loves          int64             `json:"loves"`
 	Loved          bool              `json:"loved"`
 	Replies        []Newsfeed        `json:"replies" gorm:"-"`
@@ -118,6 +123,8 @@ type Newsfeed struct {
 	// Lockdownheld: see NewsfeedSummary.Lockdownheld. Populated the same way, from
 	// lockdown.ItemHeld("chitchat", ...), on the full-detail thread fetch.
 	Lockdownheld bool `json:"lockdownheld" gorm:"-"`
+	// Reported: see NewsfeedSummary.Reported. Never set for anybody else, the author included.
+	Reported bool `json:"reported,omitempty" gorm:"-"`
 }
 
 func GetNearbyDistance(uid uint64) (float64, utils.LatLng, float64, float64, float64, float64) {
@@ -421,248 +428,78 @@ func getFeed(myid uint64, gotDistance bool, distance uint64, minutes uint64, all
 		}
 	}
 
-	var newsfeed []NewsfeedSummary
-
-	// Get the top-level threads, i.e. replyto IS NULL.  Put a limit on the number of threads we get - we're
-	// unlikely to scroll that far.
-	//
-	// We use a UNION to pick up the alerts, even though it makes the SQL longer, because it allows efficient
-	// use of the spatial index.
-	//
-	// Use a backstop timestamp so we can index better.
+	// Only ever a year back, so that there is less to look through.
 	start := time.Now().AddDate(0, 0, -utils.OPEN_AGE_CHITCHAT).Format("2006-01-02")
 
-	// The alert arm normally leans on the spatial index to find posts inside the
-	// member's alert box. Reviewing all newsletters drops that predicate, so the
-	// timestamp index is the one that serves it.
-	alertArmIndex := "position"
-	alertArmGeo := "MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "
-	alertArmGeoArgs := []interface{}{
-		alertSwlng, alertSwlat,
-		alertSwlng, alertNelat,
-		alertNelng, alertNelat,
-		alertNelng, alertSwlat,
-		alertSwlng, alertSwlat,
-		utils.SRID,
-	}
+	regular := []interface{}{utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT}
+	events := []interface{}{utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY}
+	alerts := []interface{}{utils.NEWSFEED_TYPE_ALERT}
+	alertBox := boxArgs(alertSwlat, alertSwlng, alertNelat, alertNelng)
 
-	if allNewsletters {
-		alertArmIndex = "timestamp"
-		alertArmGeo = ""
-		alertArmGeoArgs = nil
-	}
+	// ChitChat moderators also see posts that a report took out of the feed, marked, so that they can
+	// put them back.
+	q := feedQuery{myid: myid, start: start, withReported: auth.IsChitChatMod(myid)}
 
 	if gotLatLng {
-		// Four-way UNION:
-		// 1. Regular posts (non-event, non-alert types) in the user's geographic area, capped at 100.
-		// 2. Event/volunteering posts in the user's area, capped at NEWSFEED_EVENTS_PER_FEED so a
-		//    flood of these cannot push regular posts out of the feed (Discourse #9624).
-		// 3. Alerts in the user's ALERT box (fixed NEWSFEED_ALERT_RADIUS_KM), capped at
-		//    NEWSFEED_ALERTS_PER_FEED. Community News drip-posts as type Alert, so this is
-		//    the same flood guard as #2. Both the box and the cap come off for a ChitChat
-		//    mod who asked for all newsletters.
-		// 4. PINNED alerts (any location), capped at 5. Only pinned alerts - central Freegle
-		//    announcements - are allowed to escape the geographic filter.
-		db.Raw(
-			fmt.Sprintf(
-				"(SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type NOT IN (?, ?, ?) "+
-					"%s"+
-					"ORDER BY timestamp DESC "+
-					"LIMIT 100 "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position) AND "+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type IN (?, ?) "+
-					"%s"+
-					"ORDER BY ST_Distance(position, ST_SRID(POINT(?, ?), ?)) ASC, timestamp DESC "+
-					"LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (%s) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE %s"+
-					"newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type = ? "+
-					"ORDER BY pinned DESC, timestamp DESC "+
-					"LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (position) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.type = ? AND "+
-					// Only PINNED alerts escape the geographic filter. Unpinned ones -
-					// Community News - are served by the in-area arm above.
-					"newsfeed.pinned = 1 AND "+
-					"newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"ORDER BY pinned DESC, timestamp DESC "+
-					"LIMIT 5) "+
-					"ORDER BY pinned DESC, timestamp DESC LIMIT 100;",
-				leafSQL, leafSQL, utils.NEWSFEED_EVENTS_PER_FEED, alertArmIndex, alertArmGeo, alertsPerFeed),
-			feedArgs(myid, swlat, swlng, nelat, nelng, userLat, userLng, start, leafArgs, alertArmGeoArgs)...,
-		).Scan(&newsfeed)
-	} else {
-		// Three-way UNION for the "everywhere" path:
-		// 1. Regular posts (non-event, non-alert types), capped at 100.
-		// 2. Event/volunteering posts, capped at NEWSFEED_EVENTS_PER_FEED.
-		// 3. Alerts, capped at NEWSFEED_ALERTS_PER_FEED. Pinned alerts (central Freegle
-		//    announcements) come from anywhere; unpinned ones - Community News - only from
-		//    inside the user's own alert box, so "everywhere" (the default feed setting)
-		//    doesn't serve somebody in Cornwall news about Yorkshire. With no known
-		//    location only pinned alerts are served. A ChitChat mod who asked for all
-		//    newsletters gets the lot, uncapped by geography.
-		alertGeo := "AND newsfeed.pinned = 1 "
-		var alertGeoArgs []interface{}
+		area := boxArgs(swlat, swlng, nelat, nelng)
+		here := []interface{}{userLng, userLat, utils.SRID}
 
+		// Regular posts in the member's area.
+		q.add("position", inBox+" AND newsfeed.type NOT IN (?, ?, ?) "+leafSQL,
+			"newsfeed.timestamp DESC", 100, area, regular, leafArgs)
+
+		// Events and volunteering in the member's area, nearest first. The cap is there because a flood of
+		// these would push regular posts out of the feed (Discourse #9624).
+		q.add("position", inBox+" AND newsfeed.type IN (?, ?) "+leafSQL,
+			"ST_Distance(position, ST_SRID(POINT(?, ?), ?)) ASC, newsfeed.timestamp DESC",
+			utils.NEWSFEED_EVENTS_PER_FEED, area, events, leafArgs, here)
+
+		// Alerts in the member's ALERT box, capped in the same way because Community News posts here. A
+		// ChitChat mod who asked for all newsletters gets them without the box or the cap. They are looked up by
+		// date because there are so few: looking them up by place read every post ever made in the box.
 		if allNewsletters {
-			// A ChitChat mod reviewing the drip wants every area's posts, so the
-			// arm carries no geographic condition at all.
-			alertGeo = ""
-		} else if gotAlertBox {
-			alertGeo = "AND (newsfeed.pinned = 1 OR MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position)) "
-			alertGeoArgs = []interface{}{
-				alertSwlng, alertSwlat,
-				alertSwlng, alertNelat,
-				alertNelng, alertNelat,
-				alertNelng, alertSwlat,
-				alertSwlng, alertSwlat,
-				utils.SRID,
-			}
+			q.add("timestamp", "newsfeed.type = ?", "pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		} else {
+			q.add("timestamp", "newsfeed.type = ? AND "+inBox,
+				"pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts, alertBox)
 		}
 
-		db.Raw(
-			fmt.Sprintf(
-				"(SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type NOT IN (?, ?, ?) "+
-					"ORDER BY pinned DESC, newsfeed.timestamp DESC LIMIT 100 "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type IN (?, ?) "+
-					"ORDER BY newsfeed.timestamp DESC LIMIT %d "+
-					") UNION ("+
-					"SELECT newsfeed.id, newsfeed.userid, (CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, "+
-					"pinned, newsfeed.timestamp, "+
-					"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending,"+
-					"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
-					"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
-					"FROM newsfeed FORCE INDEX (timestamp) "+
-					"LEFT JOIN users ON users.id = newsfeed.userid "+
-					"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
-					"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
-					"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
-					"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
-					"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
-					"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND reviewrequired = 0 "+
-					"AND users.deleted IS NULL "+
-					"AND spam_users.id IS NULL "+
-					"AND newsfeed.type = ? "+
-					"%s"+
-					"ORDER BY pinned DESC, newsfeed.timestamp DESC LIMIT %d "+
-					") ORDER BY pinned DESC, timestamp DESC LIMIT 100;",
-				utils.NEWSFEED_EVENTS_PER_FEED, alertGeo, alertsPerFeed),
-			append([]interface{}{
-				// UNION 1: regular posts
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT,
-				// UNION 2: event/volunteering posts (flood-capped)
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY,
-				// UNION 3: alerts (flood-capped) - Community News posts here
-				utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-				utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-				myid,
-				start,
-				utils.NEWSFEED_TYPE_ALERT,
-			}, alertGeoArgs...)...).Scan(&newsfeed)
+		// PINNED alerts, central Freegle announcements, are the only ones shown wherever the member is.
+		q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type = ?", "newsfeed.timestamp DESC", 5, alerts)
+	} else {
+		// The "everywhere" path has the same parts with no area. The pinned posts, which come first, have a part
+		// of their own so that the newest of the rest can be read straight off the index. Sorting them together
+		// read the whole year.
+		q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type NOT IN (?, ?, ?)", "newsfeed.timestamp DESC", 100, regular)
+		q.add("timestamp", "newsfeed.pinned = 0 AND newsfeed.type NOT IN (?, ?, ?)", "newsfeed.timestamp DESC", 100, regular)
+
+		q.add("timestamp", "newsfeed.type IN (?, ?)", "newsfeed.timestamp DESC", utils.NEWSFEED_EVENTS_PER_FEED, events)
+
+		// Unpinned alerts, Community News, still come only from inside the member's own alert box, so that
+		// "everywhere" (the default feed setting) does not serve somebody in Cornwall news about Yorkshire. With
+		// no known location only pinned ones are served.
+		switch {
+		case allNewsletters:
+			q.add("timestamp", "newsfeed.type = ?", "pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		case gotAlertBox:
+			q.add("timestamp", "newsfeed.type = ? AND (newsfeed.pinned = 1 OR "+inBox+")",
+				"pinned DESC, newsfeed.timestamp DESC", alertsPerFeed, alerts, alertBox)
+		default:
+			q.add("pinned", "newsfeed.pinned = 1 AND newsfeed.type = ?", "newsfeed.timestamp DESC", alertsPerFeed, alerts)
+		}
 	}
+
+	newsfeed := q.find(db)
 
 	amAMod := me.Systemrole != utils.SYSTEMROLE_USER
 
 	var ret []NewsfeedSummary
 
 	for i := 0; i < len(newsfeed); i++ {
-		if newsfeed[i].Hidden != nil {
+		if newsfeed[i].Reported {
+			// Only in the query for ChitChat moderators.
+			ret = append(ret, newsfeed[i])
+		} else if newsfeed[i].Hidden != nil {
 			if newsfeed[i].Userid == myid || amAMod {
 				// Don't use hidden entries unless they are ours.  This means that to a spammer or suppressed user
 				// it looks like their posts are there but nobody else sees them.
@@ -706,6 +543,7 @@ func Single(c *fiber.Ctx) error {
 
 	if err == nil {
 		// Get a single thread.
+		amAMod := false
 		var wg sync.WaitGroup
 		var newsfeed Newsfeed
 		var replies = []Newsfeed{}
@@ -726,35 +564,34 @@ func Single(c *fiber.Ctx) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-
-			amAMod := false
 			if myid > 0 {
 				var me user.User
-				db := database.DBConn
-				db.First(&me, myid)
+				database.DBConn.First(&me, myid)
 				amAMod = me.Systemrole != utils.SYSTEMROLE_USER
 			}
-
-			replies = fetchReplies(id, myid, id, amAMod)
+			replies = fetchReplies(id, myid, id, amAMod, newThreadWalk(id), 1)
 		}()
 
 		wg.Wait()
 
-		if newsfeed.ID > 0 {
+		if newsfeed.ID > 0 && visibleTo(&newsfeed, myid, amAMod) {
 			newsfeed.Replies = replies
+			newsfeed.Reported = newsfeed.Reviewrequired && auth.IsChitChatMod(myid)
 			newsfeed.SeenWatermark = seenWatermark
 
 			if newsfeed.Replyto > 0 {
-				// We need to find the thread head.
+				// We need to find the thread head. Only the ids are needed here.
+				db := database.DBConn
 				parentid := newsfeed.Replyto
-				for parentid > 0 {
+				visited := map[uint64]bool{newsfeed.ID: true}
+				for parentid > 0 && !visited[parentid] && len(visited) <= MaxThreadDepth {
+					visited[parentid] = true
 					newsfeed.Threadhead = parentid
-					parent, _ := fetchSingle(parentid, myid, lovelist)
-					parentid = parent.Replyto
+					var next uint64
+					db.Table("newsfeed").Select("COALESCE(replyto, 0)").Where("id = ?", parentid).Scan(&next)
+					parentid = next
 				}
 			}
-
-			newsfeed.Previews = getPreviews(newsfeed.Message)
 
 			return c.JSON(newsfeed)
 		}
@@ -763,49 +600,77 @@ func Single(c *fiber.Ctx) error {
 	return fiber.NewError(fiber.StatusNotFound, "Newsfeed item not found")
 }
 
-func getPreviews(text string) []NewsfeedPreview {
-	db := database.DBConn
+// visibleTo says whether a post opened by id may be shown to this caller. Deleted
+// and hidden posts are shown only to their author and to moderators; a suppressed
+// member's posts count as hidden, so they still see their own. A reported post
+// stays open until a moderator acts on it. Only moderators are told who hid a post.
+func visibleTo(nf *Newsfeed, myid uint64, amAMod bool) bool {
+	if amAMod {
+		return true
+	}
 
+	nf.Hiddenby = 0
+
+	if myid > 0 && nf.Userid == myid {
+		return true
+	}
+
+	return nf.Deleted == nil && nf.Hidden == nil
+}
+
+// maxPreviewLinks is how many different links in one post are looked up for previews.
+const maxPreviewLinks = 5
+
+func getPreviews(text string) []NewsfeedPreview {
 	previews := []NewsfeedPreview{}
 
 	rxRelaxed := xurls.Relaxed()
-	urls := rxRelaxed.FindAllString(text, -1)
+	found := rxRelaxed.FindAllString(text, -1)
 
-	if len(urls) > 0 {
-		var wg2 sync.WaitGroup
-		var mu sync.Mutex
+	// Normalise, skip email addresses and repeats, and keep the first few in order.
+	var urls []string
+	seen := map[string]bool{}
+	for _, url := range found {
+		// Replace http:// with https://
+		url = strings.ReplaceAll(url, "http://", "https://")
 
-		for _, url := range urls {
-			wg2.Add(1)
-
-			go func(url string) {
-				defer wg2.Done()
-
-				// Replace http:// with https://
-				url = strings.ReplaceAll(url, "http://", "https://")
-
-				// Prepend https:// to the url if not present.
-				if !strings.HasPrefix(strings.ToLower(url), "https://") {
-					url = "https://" + url
-				}
-
-				// Exclude email addresses which contain @
-				if !strings.Contains(url, "@") {
-					// Get the title of the URL.  Don't use First() as logs error.
-					var preview NewsfeedPreview
-					preview.ID = 0
-					db.Where("url LIKE ?", url).Limit(1).Find(&preview)
-
-					if preview.ID > 0 {
-						mu.Lock()
-						defer mu.Unlock()
-						previews = append(previews, preview)
-					}
-				}
-			}(url)
+		// Prepend https:// to the url if not present.
+		if !strings.HasPrefix(strings.ToLower(url), "https://") {
+			url = "https://" + url
 		}
 
-		wg2.Wait()
+		key := strings.ToLower(url)
+		if strings.Contains(url, "@") || seen[key] {
+			continue
+		}
+
+		seen[key] = true
+		urls = append(urls, url)
+
+		if len(urls) >= maxPreviewLinks {
+			break
+		}
+	}
+
+	if len(urls) == 0 {
+		return previews
+	}
+
+	var rows []NewsfeedPreview
+	database.DBConn.Where("url IN ?", urls).Find(&rows)
+
+	byURL := map[string]NewsfeedPreview{}
+	for _, row := range rows {
+		key := strings.ToLower(row.Url)
+		if _, ok := byURL[key]; !ok {
+			byURL[key] = row
+		}
+	}
+
+	for _, url := range urls {
+		if row, ok := byURL[strings.ToLower(url)]; ok {
+			previews = append(previews, row)
+		}
 	}
 
 	return previews
@@ -985,10 +850,38 @@ func fetchSingle(id uint64, myid uint64, lovelist bool) (Newsfeed, bool) {
 	}
 }
 
-func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []Newsfeed {
+// threadWalk remembers which posts a walk down a thread has already reached,
+// across the goroutines that fetch each level.
+type threadWalk struct {
+	mu      sync.Mutex
+	visited map[uint64]bool
+}
+
+func newThreadWalk(root uint64) *threadWalk {
+	return &threadWalk{visited: map[uint64]bool{root: true}}
+}
+
+// claim marks id as reached and reports whether it had not been reached before.
+func (w *threadWalk) claim(id uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.visited[id] {
+		return false
+	}
+	w.visited[id] = true
+	return true
+}
+
+// fetchReplies returns the replies to id, nested. It stops at MaxThreadDepth
+// and skips any post the walk has already reached.
+func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool, walk *threadWalk, depth int) []Newsfeed {
 	db := database.DBConn
 
 	var replies = []Newsfeed{}
+
+	if depth > MaxThreadDepth {
+		return replies
+	}
 
 	type ReplyId struct {
 		ID uint64 `json:"id"`
@@ -998,6 +891,14 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []News
 	var mu sync.Mutex
 
 	db.Table("newsfeed").Select("id").Where("replyto = ? AND deleted IS NULL", id).Order("timestamp ASC").Scan(&replyids)
+
+	unseen := replyids[:0]
+	for _, r := range replyids {
+		if walk.claim(r.ID) {
+			unseen = append(unseen, r)
+		}
+	}
+	replyids = unseen
 
 	var wg sync.WaitGroup
 
@@ -1029,7 +930,7 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []News
 		go func(replyid uint64) {
 			defer wg2.Done()
 
-			repliestoreplies := fetchReplies(replyid, myid, threadhead, amAMod)
+			repliestoreplies := fetchReplies(replyid, myid, threadhead, amAMod, walk, depth+1)
 			mu.Lock()
 			defer mu.Unlock()
 
@@ -1054,6 +955,9 @@ func fetchReplies(id uint64, myid uint64, threadhead uint64, amAMod bool) []News
 
 	for i := 0; i < len(replies); i++ {
 		if replies[i].Hidden == nil || replies[i].Userid == myid || amAMod {
+			if !amAMod {
+				replies[i].Hiddenby = 0
+			}
 			newReplies = append(newReplies, replies[i])
 		}
 	}
@@ -1135,19 +1039,29 @@ type PostRequest struct {
 }
 
 // canModifyPost checks if a user can edit/delete a newsfeed post.
-// Allowed: post owner, admin/support, or any group moderator.
+// Allowed: post owner, admin/support, or any group moderator; for a central Alert,
+// the ChitChat Moderation team instead of any group moderator, for both editing and deleting.
 func canModifyPost(myid uint64, nfID uint64) bool {
 	db := database.DBConn
 
-	var ownerID uint64
-	db.Table("newsfeed").Select("userid").Where("id = ?", nfID).Scan(&ownerID)
+	var post struct {
+		Userid uint64
+		Type   string
+	}
+	db.Table("newsfeed").Select("userid, type").Where("id = ?", nfID).Scan(&post)
 
-	if ownerID == myid {
+	if post.Userid == myid {
 		return true
 	}
 
 	if auth.IsAdminOrSupport(myid) {
 		return true
+	}
+
+	// A central Freegle Alert is shown to everyone, so beyond its author only the
+	// ChitChat Moderation team may change or delete it.
+	if post.Type == utils.NEWSFEED_TYPE_ALERT {
+		return auth.IsChitChatMod(myid)
 	}
 
 	var modCount int64
@@ -1261,7 +1175,15 @@ func Post(c *fiber.Ctx) error {
 		}
 	case "Report":
 		if req.ID > 0 {
-			db.Table("newsfeed").Where("id = ?", req.ID).Update("reviewrequired", gorm.Expr("1"))
+			// A report takes the post out of the feed straight away, until a ChitChat moderator puts it
+			// back. A pinned post or a Freegle announcement stays, and so does a post put back after
+			// this person already reported it: the report still reaches the moderators.
+			var reportedBefore int64
+			db.Table("newsfeed_reports").Where("userid = ? AND newsfeedid = ?", myid, req.ID).Count(&reportedBefore)
+			if reportedBefore == 0 {
+				db.Table("newsfeed").Where("id = ? AND pinned = 0 AND type != ?", req.ID, utils.NEWSFEED_TYPE_ALERT).
+					Update("reviewrequired", gorm.Expr("1"))
+			}
 			// ORM migration site 958d1d242008 (wave 3), through the portable
 			// upsert wrapper. The conflict target is the composite
 			// (userid, newsfeedid) unique key: PostgreSQL requires it to be
@@ -1317,6 +1239,20 @@ func Post(c *fiber.Ctx) error {
 		} else if req.ID > 0 {
 			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 		}
+	case "PutBack":
+		// Puts a reported post back in the feed for everybody.
+		if req.ID > 0 && canHidePost(myid) {
+			db.Table("newsfeed").Where("id = ?", req.ID).Update("reviewrequired", gorm.Expr("0"))
+			db.Table("logs").Create(map[string]interface{}{
+				"timestamp": gorm.Expr("NOW()"),
+				"type":      log.LOG_TYPE_CHITCHAT,
+				"subtype":   log.LOG_SUBTYPE_UNHIDDEN,
+				"byuser":    myid,
+				"text":      fmt.Sprintf("Reported ChitChat post %d put back", req.ID),
+			})
+		} else if req.ID > 0 {
+			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
+		}
 	case "Unhide":
 		if req.ID > 0 && canHidePost(myid) {
 			db.Table("newsfeed").Where("id = ?", req.ID).
@@ -1348,7 +1284,9 @@ func Post(c *fiber.Ctx) error {
 			return nil
 		}
 
-		createRefer(db, myid, req.ID, "ConvertedToPost", req.Msgid)
+		if err := createRefer(db, myid, req.ID, "ConvertedToPost", req.Msgid); err != nil {
+			return err
+		}
 
 		// If the member put a photo on their ChitChat post, carry it onto the
 		// OFFER/WANTED - a photo is often the most useful part. Modern images
@@ -1383,28 +1321,36 @@ func Post(c *fiber.Ctx) error {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToWanted", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToWanted", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToOffer":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToOffer", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToOffer", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToTaken":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToTaken", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToTaken", 0); err != nil {
+				return err
+			}
 		}
 	case "ReferToReceived":
 		if req.ID > 0 {
 			if lockdown.GateMod(c, myid) {
 				return nil
 			}
-			createRefer(db, myid, req.ID, "ReferToReceived", 0)
+			if err := createRefer(db, myid, req.ID, "ReferToReceived", 0); err != nil {
+				return err
+			}
 		}
 	case "AttachToThread":
 		// Mod-only: attach a newsfeed item to a different thread
@@ -1414,6 +1360,12 @@ func Post(c *fiber.Ctx) error {
 			if modCount > 0 {
 				if lockdown.GateMod(c, myid) {
 					return nil
+				}
+				if !newsfeedExists(db, req.Replyto) {
+					return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+				}
+				if isInAncestry(db, req.ID, req.Replyto) {
+					return fiber.NewError(fiber.StatusBadRequest, "A post cannot be attached to its own reply")
 				}
 				db.Table("newsfeed").Where("id = ?", req.ID).Update("replyto", req.Replyto)
 				db.Table("logs").Create(map[string]interface{}{
@@ -1561,6 +1513,11 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 	}
 	var replyto interface{}
 	if req.Replyto > 0 {
+		// A reply names an existing post. The new row's id is higher than any
+		// existing one, so it cannot close a loop in the thread.
+		if !newsfeedExists(db, req.Replyto) {
+			return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+		}
 		replyto = req.Replyto
 	}
 
@@ -1591,6 +1548,11 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 	idInt, _ := row["@id"].(int64)
 	id := uint64(idInt)
 
+	// Record the post on its photo, so that only the post's owner can turn it.
+	if id > 0 && req.Imageid > 0 {
+		db.Table("newsfeed_images").Where("id = ? AND newsfeedid IS NULL", req.Imageid).Update("newsfeedid", id)
+	}
+
 	if chitchatHeld && id > 0 {
 		lockdown.InsertHold("chitchat", id, myid)
 	}
@@ -1611,8 +1573,10 @@ func createPost(c *fiber.Ctx, db *gorm.DB, myid uint64, req PostRequest) error {
 
 // bumpThread updates timestamps up the reply chain to bring the thread to the top of the feed.
 func bumpThread(db *gorm.DB, replyto uint64) {
+	visited := map[uint64]bool{}
 	bump := replyto
-	for bump > 0 {
+	for bump > 0 && !visited[bump] && len(visited) < MaxThreadDepth {
+		visited[bump] = true
 		db.Table("newsfeed").Where("id = ?", bump).Update("timestamp", gorm.Expr("NOW()"))
 		var parent *uint64
 		db.Table("newsfeed").Select("replyto").Where("id = ?", bump).Scan(&parent)
@@ -1622,6 +1586,39 @@ func bumpThread(db *gorm.DB, replyto uint64) {
 			bump = 0
 		}
 	}
+}
+
+// MaxThreadDepth is how far the walks along a thread go. The deepest real
+// thread is about 20 replies; at the limit a walk stops and the thread is cut
+// short, so a loop in stored data cannot make it run for ever.
+const MaxThreadDepth = 200
+
+// newsfeedExists reports whether a post with this id exists, deleted or not. It asks the write
+// node: a post made a moment ago may not have reached the one that serves reads, and somebody
+// replying to it must not be told that it is not there.
+func newsfeedExists(db *gorm.DB, id uint64) bool {
+	var count int64
+	db.Clauses(dbresolver.Write).Table("newsfeed").Where("id = ?", id).Count(&count)
+	return count > 0
+}
+
+// isInAncestry reports whether id is parent itself or one of its ancestors,
+// which would make attaching id to parent a loop.
+func isInAncestry(db *gorm.DB, id uint64, parent uint64) bool {
+	visited := map[uint64]bool{}
+	for cur := parent; cur > 0 && !visited[cur] && len(visited) < MaxThreadDepth; {
+		if cur == id {
+			return true
+		}
+		visited[cur] = true
+		var next *uint64
+		db.Clauses(dbresolver.Write).Table("newsfeed").Select("replyto").Where("id = ?", cur).Scan(&next)
+		if next == nil {
+			break
+		}
+		cur = *next
+	}
+	return false
 }
 
 // notifyThreadContributors notifies users who have recently contributed to a thread.
@@ -1693,7 +1690,11 @@ func notifyThreadContributors(db *gorm.DB, posterUserid uint64, newPostID uint64
 // createRefer creates a refer-type reply to a newsfeed post and notifies the original poster.
 // msgid is only set for ConvertedToPost notices, where it names the OFFER/WANTED the notice
 // is about so the thread can say which kind of post was made; pass 0 for the ReferTo family.
-func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid uint64) {
+func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid uint64) error {
+	if !newsfeedExists(db, nfID) {
+		return fiber.NewError(fiber.StatusBadRequest, "Post not found")
+	}
+
 	// Get user's location
 	latlng := user.GetLatLng(myid)
 	lat, lng := utils.ShownPoint(myid, float64(latlng.Lat), float64(latlng.Lng))
@@ -1714,7 +1715,7 @@ func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid 
 	}
 	row["leaf"] = leafFor(lat, lng)
 	if err := db.Table("newsfeed").Create(row).Error; err != nil {
-		return
+		return nil
 	}
 
 	newIDInt, _ := row["@id"].(int64)
@@ -1733,6 +1734,7 @@ func createRefer(db *gorm.DB, myid uint64, nfID uint64, referType string, msgid 
 			})
 		}
 	}
+	return nil
 }
 
 type PatchRequest struct {
@@ -1809,60 +1811,64 @@ func Delete(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"success": true})
 }
 
-// feedArgs assembles the ordered bind arguments for the four-way UNION feed
-// query, including the optional road-region narrowing (leafArgs) in arms 1
-// and 2 and the alert-box arguments for arm 3.
-func feedArgs(myid uint64, swlat, swlng, nelat, nelng, userLat, userLng float64, start string, leafArgs, alertArmGeoArgs []interface{}) []interface{} {
-	args := []interface{}{
-		// UNION 1: regular posts in geographic area
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
+// inBox is the test for a post inside a box whose corners come from boxArgs.
+const inBox = "MBRContains(ST_SRID(POLYGON(LINESTRING(POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?), POINT(?, ?))), ?), position)"
+
+func boxArgs(swlat, swlng, nelat, nelng float64) []interface{} {
+	return []interface{}{
 		swlng, swlat,
 		swlng, nelat,
 		nelng, nelat,
 		nelng, swlat,
 		swlng, swlat,
 		utils.SRID,
-		start,
-		utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY, utils.NEWSFEED_TYPE_ALERT,
 	}
-	args = append(args, leafArgs...)
-	args = append(args,
-		// UNION 2: event/volunteering posts in geographic area (flood-capped, proximity-sorted)
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-		swlng, swlat,
-		swlng, nelat,
-		nelng, nelat,
-		nelng, swlat,
-		swlng, swlat,
-		utils.SRID,
-		start,
-		utils.NEWSFEED_TYPE_COMMUNITY_EVENT, utils.NEWSFEED_TYPE_VOLUNTEER_OPPORTUNITY,
-	)
-	args = append(args, leafArgs...)
-	args = append(args,
-		userLng, userLat, utils.SRID,
-		// UNION 3: alerts in the ALERT box (flood-capped) - Community News posts here.
-		// The alert box, not the feed box: the feed's density-derived radius can be
-		// far smaller than the ~20-mile scale news areas are clustered at. A ChitChat
-		// mod reviewing all newsletters gets no box at all - see alertArmGeo.
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-	)
-	args = append(args, alertArmGeoArgs...)
-	args = append(args,
-		start,
-		utils.NEWSFEED_TYPE_ALERT,
-		// UNION 4: pinned alerts only (any location)
-		utils.NEWSFEED_MODSTATUS_SUPPRESSED,
-		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER,
-		myid,
-		start,
-		utils.NEWSFEED_TYPE_ALERT,
-	)
-	return args
+}
+
+// feedQuery finds the threads for the feed, top-level posts only. It is a UNION, which makes for long SQL, but
+// each part can then use the index that suits it and have a limit of its own.
+type feedQuery struct {
+	myid         uint64
+	start        string
+	withReported bool
+	parts        []string
+	args         []interface{}
+}
+
+// add adds a part: the posts that meet where, found through the named index. The index is forced, so where must
+// have a condition that can use it. Without one, MySQL silently reads the whole table. args are for where and
+// then order.
+func (q *feedQuery) add(index string, where string, order string, limit int, args ...[]interface{}) {
+	reported := "reviewrequired = 0"
+	if q.withReported {
+		reported = "1 = 1"
+	}
+
+	q.parts = append(q.parts, "(SELECT newsfeed.id, newsfeed.userid, newsfeed.reviewrequired AS reported, "+
+		"(CASE WHEN users.newsfeedmodstatus = ? THEN NOW() ELSE newsfeed.hidden END) AS hidden, hiddenby, pinned, newsfeed.timestamp, "+
+		"(CASE WHEN communityevents.id IS NOT NULL AND communityevents.pending THEN 1 ELSE 0 END) AS eventpending, "+
+		"(CASE WHEN volunteering.id IS NOT NULL AND volunteering.pending THEN 1 ELSE 0 END) AS volunteeringpending, "+
+		"(CASE WHEN users_stories.id IS NOT NULL AND (users_stories.public = 0 OR users_stories.reviewed = 0) THEN 1 ELSE 0 END) AS storypending "+
+		"FROM newsfeed FORCE INDEX ("+index+") "+
+		"LEFT JOIN users ON users.id = newsfeed.userid "+
+		"LEFT JOIN spam_users ON spam_users.userid = newsfeed.userid AND collection IN (?, ?) "+
+		"LEFT JOIN newsfeed_unfollow ON newsfeed.id = newsfeed_unfollow.newsfeedid AND newsfeed_unfollow.userid = ? "+
+		"LEFT JOIN communityevents ON newsfeed.eventid = communityevents.id "+
+		"LEFT JOIN volunteering ON newsfeed.volunteeringid = volunteering.id "+
+		"LEFT JOIN users_stories ON newsfeed.storyid = users_stories.id "+
+		"WHERE newsfeed.timestamp >= ? AND replyto IS NULL AND newsfeed.deleted IS NULL AND "+reported+" "+
+		"AND users.deleted IS NULL AND spam_users.id IS NULL AND "+where+" "+
+		"ORDER BY "+order+" LIMIT "+strconv.Itoa(limit)+")")
+	q.args = append(q.args, utils.NEWSFEED_MODSTATUS_SUPPRESSED,
+		utils.SPAM_COLLECTION_PENDING_ADD, utils.SPAM_COLLECTION_SPAMMER, q.myid, q.start)
+	for _, a := range args {
+		q.args = append(q.args, a...)
+	}
+}
+
+// find runs the query. Nobody is likely to scroll past 100 threads.
+func (q *feedQuery) find(db *gorm.DB) (found []NewsfeedSummary) {
+	// keep-raw: a UNION of parts with their own forced index, order and limit, which GORM does not render.
+	db.Raw(strings.Join(q.parts, " UNION ")+" ORDER BY pinned DESC, timestamp DESC LIMIT 100", q.args...).Scan(&found)
+	return found
 }

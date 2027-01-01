@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-26
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/modtools/pages/messages/**
@@ -13,6 +13,7 @@ covers:
   - iznik-nuxt3/tests/e2e/test-modtools-edits.spec.js
   - iznik-server-go/test/modtools_edits_rippled_in_test.go
   - iznik-server-go/test/modmessaging_test.go
+  - iznik-server-go/test/microvolunteering_report_eligibility_test.go
   - iznik-server-go/test/message_edit_and_message_test.go
   - iznik-nuxt3/tests/e2e/test-modtools-edit-message.spec.js
   - iznik-server-go/test/modtools_searchmemb_test.go
@@ -238,7 +239,14 @@ metres and the title shows only the area and postcode district. That is enough f
 posts, but for a refuge a few hundred metres can still narrow it to a street or two, so do
 not rely on the blurring alone.
 
-Once you approve a flagged post it is treated as normal and ripples out like any other.
+Until it is approved on at least one community, a flagged post can only be opened by its
+poster, the moderators who can see it, Support and Admin. Anybody else following a link to it
+is told "This post isn't available", its photos are not shown, members are not asked to review
+it, and a reply to it in chat is sent without the link to the post. Other pending posts can
+still be opened by link as before.
+
+Once you approve a flagged post it is treated as normal and ripples out like any other, and
+links to it work for everybody.
 
 Only a copy rippling created counts as rippled in. A post a TrashNothing member sent to
 your community directly, as well as to others, is yours to moderate in full, and the
@@ -311,7 +319,9 @@ network-wide:
 - **Members reporting** a post is a review vote. When two different members flag the same
   post, it moves back to Pending on **every** community it is on, is hidden from members,
   and stops rippling while under review. Each community's moderators then decide on their
-  own copy.
+  own copy. Only reports from accounts more than 7 days old, made by a member of a community
+  the post is on, count towards the two. Every report is still recorded and still reaches
+  you, and the person who reports sees the same thank-you either way.
 - **A moderator reporting** counts on its own - no quorum needed - and pulls the post to
   Pending everywhere it has reached.
 - **A moderator moving a post Back to Pending** in ModTools pulls it to Pending everywhere it
@@ -362,7 +372,9 @@ didn't choose your community and never agreed to hear from you:
 
 If a member **reports** one of these posts, the report does **not** come to you - there is
 no community that could act on it. Two different people reporting the same post takes it
-off Freegle automatically instead. It is a soft delete, so Support can still see it and put
+off Freegle automatically instead. Here a report counts if the account is more than 7 days
+old and belongs to at least one community, because the people who see these posts are often
+not members where they were placed. It is a soft delete, so Support can still see it and put
 it back.
 
 The same applies to the person on the **members page**: they show a warning saying they are

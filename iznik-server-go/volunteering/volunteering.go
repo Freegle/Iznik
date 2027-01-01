@@ -365,7 +365,48 @@ func isModerator(myid uint64, volunteeringID uint64) bool {
 			volunteeringID, myid, utils.COLLECTION_APPROVED, utils.ROLE_MODERATOR, utils.ROLE_OWNER).
 		Scan(&count)
 
-	return count > 0
+	if count > 0 {
+		return true
+	}
+
+	// An opportunity in no community is national, and national reviewers moderate those.
+	if auth.HasPermission(myid, auth.PERM_NATIONAL_VOLUNTEERS) {
+		var groups int64
+		db.Table("volunteering_groups").Where("volunteeringid = ?", volunteeringID).Count(&groups)
+		return groups == 0
+	}
+
+	return false
+}
+
+// msgOnlyNationalReviewers is the refusal when somebody who does not review national opportunities
+// tries to take the last community away from an approved one. The website does not offer it; an
+// older app does, and shows this.
+const msgOnlyNationalReviewers = "Only the volunteers who look after national opportunities can make this one " +
+	"national. Please choose a community for it instead."
+
+// makesApprovedNational reports whether removing groupid would leave this approved opportunity on no
+// community. An opportunity on no community is national: it is shown and emailed everywhere.
+func makesApprovedNational(db *gorm.DB, id, groupid uint64) bool {
+	var pending int
+	db.Table("volunteering").Select("pending").Where("id = ?", id).Scan(&pending)
+	if pending != 0 {
+		// A pending one stays pending, and a national one waits for a national reviewer, as a new
+		// national opportunity does.
+		return false
+	}
+
+	var others, this int64
+	db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid != ?", id, groupid).Count(&others)
+	db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", id, groupid).Count(&this)
+	return this > 0 && others == 0
+}
+
+// mayApproveNational reports whether myid may approve a national opportunity, and so make an approved
+// one national: Support, Admin, and those with the national volunteering permission. A moderator of
+// its community may not, because a national opportunity needs a national reviewer.
+func mayApproveNational(myid uint64) bool {
+	return user.IsAdminOrSupport(myid) || auth.HasPermission(myid, auth.PERM_NATIONAL_VOLUNTEERS)
 }
 
 // isMemberOfGroup checks if a user has an approved membership in the given group.
@@ -579,7 +620,9 @@ func Update(c *fiber.Ctx) error {
 	if req.Online != nil {
 		db.Table("volunteering").Where("id = ?", req.ID).Update("online", *req.Online)
 	}
-	if req.Pending != nil {
+	// Only a moderator approves or sends back. The website saves the whole
+	// opportunity, pending included, so the owner's value is ignored rather than refused.
+	if req.Pending != nil && isModerator(myid, req.ID) {
 		// Approving out of moderation is terminal, so clear the hold with it rather
 		// than leaving the opportunity pinned as "Held" forever.
 		if *req.Pending {
@@ -639,7 +682,21 @@ func Update(c *fiber.Ctx) error {
 		}
 	case "RemoveGroup":
 		if req.GroupID > 0 {
-			db.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil)
+			// Lock the opportunity so that two removals at once cannot each see the other's
+			// community still there and leave it on none.
+			refused := false
+			db.Transaction(func(tx *gorm.DB) error {
+				var locked uint64
+				tx.Table("volunteering").Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", req.ID).Scan(&locked)
+				if makesApprovedNational(tx, req.ID, req.GroupID) && !mayApproveNational(myid) {
+					refused = true
+					return nil
+				}
+				return tx.Table("volunteering_groups").Where("volunteeringid = ? AND groupid = ?", req.ID, req.GroupID).Delete(nil).Error
+			})
+			if refused {
+				return fiber.NewError(fiber.StatusForbidden, msgOnlyNationalReviewers)
+			}
 		}
 	case "AddDate":
 		db.Table("volunteering_dates").Create(map[string]interface{}{
@@ -650,11 +707,12 @@ func Update(c *fiber.Ctx) error {
 		})
 	case "RemoveDate":
 		if req.DateID > 0 {
-			db.Table("volunteering_dates").Where("id = ?", req.DateID).Delete(nil)
+			db.Table("volunteering_dates").Where("id = ? AND volunteeringid = ?", req.DateID, req.ID).Delete(nil)
 		}
 	case "SetPhoto":
 		if req.PhotoID > 0 {
-			db.Table("volunteering_images").Where("id = ?", req.PhotoID).Update("opportunityid", req.ID)
+			// A photo is taken only while unlinked, so one on another opportunity stays there.
+			db.Table("volunteering_images").Where("id = ? AND (opportunityid IS NULL OR opportunityid = ?)", req.PhotoID, req.ID).Update("opportunityid", req.ID)
 		}
 	case "Renew":
 		db.Table("volunteering").Where("id = ?", req.ID).

@@ -129,6 +129,31 @@ describe('plugins/sentry.client', () => {
     expect(order).toEqual(['start', 'view'])
   })
 
+  it('logs the page view query without its login key', async () => {
+    let afterEach
+    globalThis.__testUseRouter = () => ({
+      afterEach: (cb) => {
+        afterEach = cb
+      },
+      push: vi.fn(),
+      currentRoute: { value: { path: '/', name: 'give' } },
+    })
+    await runPlugin()
+
+    afterEach({
+      path: '/give',
+      name: 'give',
+      query: { u: '12', k: 'SECRETKEY', src: 'digest' },
+    })
+
+    const [, ctx] = clientLogMock.pageView.mock.calls.at(-1)
+    expect(ctx.query_params).toEqual({
+      u: '12',
+      k: '[redacted]',
+      src: 'digest',
+    })
+  })
+
   it('gives the client log the route name and logging context providers', async () => {
     globalThis.__testUseRouter = () => ({
       afterEach: vi.fn(),
@@ -382,6 +407,50 @@ describe('plugins/sentry.client', () => {
         configurable: true,
       })
       expect(beforeSendTransaction(transaction)).toBeNull()
+    })
+  })
+  describe('what reaches Sentry is cleaned of login keys and tokens', () => {
+    const KEY = '0123456789abcdef0123456789abcdef'
+
+    it('cleans breadcrumbs', async () => {
+      await runPlugin()
+      const options = mockInit.mock.calls[0][0]
+      const crumb = options.beforeBreadcrumb({
+        category: 'navigation',
+        data: { from: '/', to: `/settings?u=3&k=${KEY}` },
+      })
+      expect(crumb.data.to).toBe('/settings?u=3&k=[redacted]')
+    })
+
+    it('cleans transactions', async () => {
+      await runPlugin()
+      const options = mockInit.mock.calls[0][0]
+      const event = options.beforeSendTransaction({
+        request: { url: `https://www.example.com/?u=3&k=${KEY}&src=x` },
+        spans: [{ description: `GET /v1/x?jwt=${KEY}` }],
+      })
+      expect(JSON.stringify(event)).not.toContain(KEY)
+      expect(event.request.url).toContain('src=x')
+    })
+
+    it('cleans errors', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      await runPlugin()
+      const options = mockInit.mock.calls[0][0]
+      const event = {
+        extra: {},
+        request: { url: `https://www.example.com/?u=3&k=${KEY}` },
+        contexts: {
+          APIError: { request: { headers: { Authorization: KEY } } },
+        },
+      }
+      const out = options.beforeSend(event, {
+        originalException: new Error('boom'),
+      })
+      expect(out).toBe(event)
+      expect(JSON.stringify(out)).not.toContain(KEY)
+      vi.restoreAllMocks()
     })
   })
 })

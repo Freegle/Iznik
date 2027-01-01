@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-31
 covers:
   - iznik-batch/app/Services/Ripple/**
   - iznik-batch/tests/Unit/Services/Ripple/ResumedReachTest.php
@@ -110,8 +110,8 @@ does not look like an error at run time.
 An origin with no road within snapping range (about 11km) used to produce an empty reach
 with nothing logged, which reads exactly like "nowhere is reachable from here". Isle of
 Man Freegle, a live group with 825 members, got no reach on any post for a year that way.
-`IsochroneResult` now carries `OriginFound`, `/v1/isochrone` and `/v1/catchment` return
-`onGraph`, both handlers log the miss, and `ReachService` logs "origin is outside the
+`IsochroneResult` now carries `OriginFound`, `/v1/isochrone` (served on the internal
+listener only) and `/v1/catchment` return `onGraph`, both handlers log the miss, and `ReachService` logs "origin is outside the
 routing map" from both its single and pooled catchment paths instead of the general
 empty-reach warning.
 
@@ -605,7 +605,7 @@ unread badge:
 
 | Step | Where | Cost |
 |---|---|---|
-| Which rings cover this point | `iznik-spatial-go` `reachoverflow` dataset, `/v1/reachoverflow/containing` | one localhost call; RAM, O(1) per ring |
+| Which rings cover this point | `iznik-spatial-go` `reachoverflow` dataset, `/v1/reachoverflow/containing` | one localhost call; reads the stored grid of each ring around the point, in the member's own lanes only (29 of 16,819 in London) |
 | Is the reach still live | the calling query's own `status != 'held'` | already being read |
 | Boundary band | NOT resolved - see below | nothing |
 
@@ -1118,6 +1118,14 @@ rows, its latest row states its outcome.
   `JSON_EXTRACT(...) IS NULL` is **false** for a JSON null, so "unset" is tested through the
   `NULLIF`/`COALESCE` chain, and the cast is `DECIMAL(30,6)` because the 16-digit sentinel does
   not fit in `DECIMAL(20,6)`.
+
+  In Go the outbound cap is decided from the post's shown point, not its stored one, so the edge
+  of the cap says nothing about where the poster is. The SQL admits posts within the cap plus half
+  a mile, and the same query marks the posts within half a mile of the edge
+  (`utils.AuthorCapEdgeSQL`). Only those are read again, by id, and `utils.OutsideShownCap` drops
+  the ones whose shown point is outside the cap, in the feed, its count and search alike. With no
+  post near an edge this costs no extra query. The digest measures the author's cap the same way,
+  from the shown point (`LocationBlur::point` in `passesDistancePreference()`).
 
   An explicit choice is carried across as the travel time it says, clamped to the member's band
   cap; only the derived radius is recomputed. A member who never chose is put ON their band cap

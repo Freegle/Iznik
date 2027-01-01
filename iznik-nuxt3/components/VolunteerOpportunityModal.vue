@@ -543,6 +543,12 @@ if (props.id) {
     groupid.value = id
     await groupStore.fetch(id)
   })
+
+  if (v && !v.groups?.length) {
+    // On no community: a national opportunity, which stays national when it is edited. GroupSelect
+    // offers national for one that is not only to Support and Admin.
+    groupid.value = -2
+  }
 }
 
 const oldPhoto = ref(volunteeringStore.byId(props.id)?.image)

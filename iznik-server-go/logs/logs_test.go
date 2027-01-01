@@ -183,3 +183,17 @@ func TestBuildGetLogsQueryClauseOrder(t *testing.T) {
 	// The users join comes before WHERE.
 	assert.Less(t, strings.Index(q, joinUsers), strings.Index(q, "WHERE 1=1"))
 }
+
+func TestBuildGetLogsQueryNoCommunitiesReturnsNothing(t *testing.T) {
+	// A caller who is not Support or Admin and moderates nothing gets no rows,
+	// whatever else is asked for.
+	for _, logtype := range []string{"", "user", "messages"} {
+		q, _ := buildGetLogsQuery(logtype, 0, 5, "", "", "", false, 10, 0, false, nil)
+		assert.Contains(t, q, "1=0", logtype)
+	}
+
+	q, _ := buildGetLogsQuery("user", 0, 5, "", "", "", false, 10, 0, false, []uint64{9})
+	assert.NotContains(t, q, "1=0")
+	q, _ = buildGetLogsQuery("user", 0, 5, "", "", "", false, 10, 0, true, nil)
+	assert.NotContains(t, q, "1=0")
+}

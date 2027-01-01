@@ -31,18 +31,57 @@ class EmojiUtils
         return preg_replace_callback(
             '/\\\\\\\\u(.*?)\\\\\\\\u/',
             function ($matches) {
-                $codePoints = explode('-', $matches[1]);
+                $codePoints = self::emojiCodePoints($matches[1]);
+                if ($codePoints === null) {
+                    return $matches[0];
+                }
+
                 $emoji = '';
                 foreach ($codePoints as $codePoint) {
-                    // Convert hex code point to integer and then to Unicode character.
-                    $intCodePoint = hexdec($codePoint);
-                    if ($intCodePoint > 0) {
-                        $emoji .= mb_chr($intCodePoint, 'UTF-8');
-                    }
+                    $emoji .= mb_chr($codePoint, 'UTF-8');
                 }
                 return $emoji;
             },
             $str
         );
+    }
+
+    /**
+     * The code points of an escape such as "1f44d-1f3fb", or null when it is not an emoji.
+     *
+     * Each part must be 1 to 6 hex digits naming a real character, not half of a surrogate pair.
+     * Only characters outside plain ASCII are decoded, apart from a digit, # or * that starts a
+     * keycap (followed by FE0F or 20E3). Anything else is left as written, so the escape cannot
+     * be used to spell out ordinary text.
+     *
+     * @return int[]|null
+     */
+    private static function emojiCodePoints(string $escape): ?array
+    {
+        $codePoints = [];
+        foreach (explode('-', $escape) as $part) {
+            if (!preg_match('/^[0-9a-fA-F]{1,6}$/', $part)) {
+                return null;
+            }
+            $value = hexdec($part);
+            if ($value > 0x10FFFF || ($value >= 0xD800 && $value <= 0xDFFF)) {
+                return null;
+            }
+            $codePoints[] = $value;
+        }
+
+        foreach ($codePoints as $i => $value) {
+            if ($value >= 0x80) {
+                continue;
+            }
+            $next = $codePoints[$i + 1] ?? null;
+            $keycap = ($value === 0x23 || $value === 0x2A || ($value >= 0x30 && $value <= 0x39))
+                && ($next === 0xFE0F || $next === 0x20E3);
+            if (!$keycap) {
+                return null;
+            }
+        }
+
+        return $codePoints;
     }
 }

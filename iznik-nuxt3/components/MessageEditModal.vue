@@ -188,6 +188,7 @@ import { useGroupStore } from '~/stores/group'
 import { uid } from '~/composables/useId'
 import PostCode from '~/components/PostCode'
 import { useOurModal } from '~/composables/useOurModal'
+import { asLockdownError } from '~/api/lockdownConflict'
 import { MESSAGE_EXPIRE_TIME } from '~/constants'
 import {
   isUnpostableItem,
@@ -379,12 +380,14 @@ async function save(finishSpinner) {
       await messageStore.patch(params)
     } catch (e) {
       // A 403 is the community's refusal to let this member change the post's
-      // content. Anything else is a real error and goes on to the global handler.
-      if (e?.response?.status !== 403) {
+      // content. A lockdown refuses it too, with words of its own to show. Anything
+      // else is a real error and goes on to the global handler.
+      const lockdown = asLockdownError(e)
+      if (e?.response?.status !== 403 && !lockdown) {
         throw e
       }
 
-      props.onRefused?.()
+      props.onRefused?.(lockdown?.message)
     }
   }
 }

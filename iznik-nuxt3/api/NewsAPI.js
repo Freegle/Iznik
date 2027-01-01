@@ -56,6 +56,10 @@ export default class NewsAPI extends BaseAPI {
     await this.$postv2('/newsfeed', { id, action: 'Unhide' })
   }
 
+  async putBack(id) {
+    await this.$postv2('/newsfeed', { id, action: 'PutBack' })
+  }
+
   async hide(id, type) {
     await this.$postv2('/newsfeed', { id, action: 'Hide' })
   }
@@ -88,7 +92,9 @@ export default class NewsAPI extends BaseAPI {
   }
 
   async seen(id) {
-    await this.$postv2('/newsfeed?bump=' + id, { id, action: 'Seen' })
+    await this.$postv2('/newsfeed', { id, action: 'Seen' }, true, {
+      query: { bump: id },
+    })
   }
 
   // Clear the ChitChat count outright. seen() above needs an id, and the browser only ever

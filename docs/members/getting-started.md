@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2027-01-01
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/pages/index.vue
@@ -45,6 +45,10 @@ Already have an account? Choose **Log in** in the same box. Forgotten your passw
 the "forgotten password" link and we will email you a link to get back in. If you joined
 with Google or Facebook, you do not have a Freegle password: sign in with that button. The
 "forgotten password" page will tell you this if you try it.
+
+Many of our emails sign you in when you click a link in them. If someone else is signed in
+on that device, we ask first. You can stay signed in as them, or switch to the account the
+email was for. Either way, the page you clicked through to then opens.
 
 The Facebook, Google and Apple buttons are drawn by those companies, so now and again one
 of them does not appear. The login box will tell you when Google sign in has not loaded.

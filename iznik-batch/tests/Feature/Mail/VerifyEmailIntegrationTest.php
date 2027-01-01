@@ -103,17 +103,15 @@ class VerifyEmailIntegrationTest extends TestCase
 
         // Path should be /settings/confirmmail/{key}
         $this->assertMatchesRegularExpression(
-            '#^/settings/confirmmail/[a-z0-9]+$#',
+            '#^/settings/confirmmail/[a-z0-9-]+$#',
             $parsed['path'],
             'Confirm URL path should be /settings/confirmmail/{key}'
         );
 
-        // Query params should include u (user ID) and k (login key).
+        // The link signs nobody in.
         parse_str($parsed['query'] ?? '', $params);
-        $this->assertArrayHasKey('u', $params, 'Confirm URL should have u parameter');
-        $this->assertArrayHasKey('k', $params, 'Confirm URL should have k parameter');
-        $this->assertEquals($user->id, $params['u'], 'u parameter should be the user ID');
-        $this->assertNotEmpty($params['k'], 'k parameter (login key) should not be empty');
+        $this->assertArrayNotHasKey('u', $params, 'Confirm URL should not have a u parameter');
+        $this->assertArrayNotHasKey('k', $params, 'Confirm URL should not have a k parameter');
 
         // Verify the validatekey was stored in users_emails.
         $emailRow = DB::table('users_emails')
@@ -125,14 +123,6 @@ class VerifyEmailIntegrationTest extends TestCase
         // The key in the URL path should match the validatekey in the DB.
         $urlKey = basename($parsed['path']);
         $this->assertEquals($emailRow->validatekey, $urlKey, 'URL key should match DB validatekey');
-
-        // Verify the login key (k parameter) exists in users_logins.credentials.
-        $loginKey = DB::table('users_logins')
-            ->where('userid', $user->id)
-            ->where('type', 'Link')
-            ->where('credentials', $params['k'])
-            ->exists();
-        $this->assertTrue($loginKey, 'Login key from URL should exist in users_logins.credentials');
 
         // Clean up.
         DB::table('users_emails')->where('email', $newEmail)->delete();

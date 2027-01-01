@@ -3,6 +3,7 @@
     <b-row class="m-0">
       <b-col
         id="chatlist"
+        data-ux-label="Chat list"
         cols="12"
         md="4"
         :class="
@@ -17,12 +18,14 @@
             <div class="d-flex justify-content-between flex-wrap">
               <b-form-input
                 v-model="search"
+                data-label="Search chats"
                 placeholder="Search chats (e.g. 'Joe' or 'mods')"
                 class="flex-shrink-1"
               />
               <b-button
                 class="mt-1 btn-mark-read"
                 variant="white"
+                data-label="Mark all read"
                 @click="markAllRead"
               >
                 <v-icon icon="check" /> Mark all read
@@ -35,6 +38,7 @@
           :id="chat.id"
           :key="'chat-' + chat.id + bump"
           :class="{ active: chat && selectedChatId === parseInt(chat.id) }"
+          data-label="Chat"
           @click="gotoChat(chat.id)"
         />
         <p v-if="!visibleChats || !visibleChats.length" class="ms-2">
@@ -60,6 +64,7 @@
             v-if="search && complete"
             variant="white"
             class="mt-2"
+            data-label="Search old chats"
             @click="searchMore"
           >
             <v-icon v-if="searching" icon="sync" class="text-success fa-spin" />
@@ -70,6 +75,7 @@
       <b-col
         cols="12"
         md="8"
+        data-ux-label="Chat pane"
         :class="
           'chatback p-0 ' + (selectedChatId ? 'd-block' : 'd-none d-md-block')
         "

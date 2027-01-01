@@ -77,8 +77,9 @@ class UserApproxLocServiceTest extends TestCase
         $row = $this->row($user);
         $this->assertNotNull($row, 'active member with a resolvable location should get a row');
 
-        // Blurred, so not the raw point - but within a few hundred metres of it.
-        $this->assertNotEquals(51.5010, (float) $row->lat);
+        // Blurred, so not the raw point - but within a few hundred metres of it. Either number alone can
+        // stay the same, for a member whose point moves due east or due north.
+        $this->assertNotEquals([51.5010, -0.1416], [(float) $row->lat, (float) $row->lng]);
         $this->assertLessThan(0.01, abs((float) $row->lat - 51.5010));
     }
 

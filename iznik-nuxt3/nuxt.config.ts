@@ -7,6 +7,11 @@ import config from './config'
 import { branding } from './branding.config'
 import { componentNameTransform } from './build-plugins/componentNameTransform'
 import { leafletAlias } from './build-plugins/leafletAlias'
+import { initSearchScript } from './build-plugins/initSearchScript'
+import {
+  addRulesWhenCompiled,
+  deployAssetBase,
+} from './build-plugins/netlifyDeployProxy'
 
 // Cached, brand-aware page-title string used in both `app.head.title` and
 // the og:title / twitter:title meta tags so they stay in lockstep.
@@ -159,13 +164,11 @@ export default defineNuxtConfig({
       // chunk with the route map) 404 there and the whole app fails to boot. For
       // those contexts, reference the deploy's OWN assets via the same-origin
       // /netlify/<host> proxy (mirrors modtools/nuxt.config.ts; same-origin avoids
-      // Firefox CORS issues). See public/_redirects "/netlify/* https://:splat".
+      // Firefox CORS issues). See build-plugins/netlifyDeployProxy.js.
       cdnURL:
         process.env.CONTEXT === 'production'
           ? process.env.URL
-          : process.env.DEPLOY_URL
-            ? '/netlify/' + process.env.DEPLOY_URL.replace('https://', '')
-            : '',
+          : deployAssetBase(process.env.DEPLOY_URL),
     },
   },
 
@@ -397,6 +400,10 @@ export default defineNuxtConfig({
   ],
 
   hooks: {
+    // A build that loads its assets through /netlify/<deploy host>/ needs the proxy rule for that
+    // host in the published _redirects. ModTools inherits this hook.
+    'nitro:init': addRulesWhenCompiled,
+
     'build:manifest': (manifest) => {
       for (const item of Object.values(manifest)) {
         item.dynamicImports = []
@@ -714,11 +721,10 @@ export default defineNuxtConfig({
       title: fullTitle,
       script: [
         {
-          // Capture URL search params before Nuxt router hydration strips them.
-          // The router calls history.replaceState('/') during hydration (before onMounted),
-          // wiping any ?u=&k= impersonation params from window.location.search.
+          // Keeps the query for the sign-in from a link (?u=&k=) and takes the key out of the
+          // address before any other script runs. See build-plugins/initSearchScript.js.
           type: 'text/javascript',
-          innerHTML: `window.__initSearch=window.location.search`,
+          innerHTML: initSearchScript(!config.IS_MT),
         },
         {
           // This is a polyfill for Safari12.  Can't get it to work using modernPolyfills - needs to happen very

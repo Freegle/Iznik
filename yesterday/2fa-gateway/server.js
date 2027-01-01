@@ -14,7 +14,7 @@ const app = express();
 const dns = require('dns').promises;
 
 const PORT = process.env.PORT || 8084;
-const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || 'changeme';
+const ADMIN_KEY = process.env.YESTERDAY_ADMIN_KEY || ''; // Empty: the admin endpoints refuse everyone
 const USERS_FILE = process.env.USERS_FILE || '/data/2fa-users.json';
 const WHITELIST_FILE = process.env.WHITELIST_FILE || '/data/ip-whitelist.json';
 const WHITELIST_DURATION = 1 * 60 * 60 * 1000; // 1 hour
@@ -29,6 +29,8 @@ const loginLimiter = rateLimit({
     message: 'Too many login attempts from this IP, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
+    // Behind Traefik req.ip is always the proxy, so count by the same client address the whitelist uses.
+    keyGenerator: (req) => getClientIP(req),
 });
 
 // IMPORTANT: Do NOT use body parsers globally - they break proxying
@@ -177,11 +179,16 @@ async function whitelistIP(ip, username, permission) {
     console.log(`Whitelisted IP ${ip} for user ${username} (${permission})`);
 }
 
-// Get client IP
+// The client's address. Traefik adds the address it was connected from to the end of
+// X-Forwarded-For and passes on whatever the client sent before it, so only the last entry is
+// Traefik's own. With no proxy in front, the connection's address is the client.
 function getClientIP(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0].trim() ||
-           req.headers['x-real-ip'] ||
-           req.connection.remoteAddress;
+    const forwarded = req.headers['x-forwarded-for'];
+    if (forwarded) {
+        const last = forwarded.split(',').pop().trim();
+        if (last) return last;
+    }
+    return req.socket.remoteAddress;
 }
 
 // Check if user account is locked
@@ -336,8 +343,8 @@ const loginPageHTML = `
                     const etaText = mins != null
                         ? (mins <= 1 ? 'less than a minute' : '~' + mins + ' minutes')
                         : '';
-                    statusEl.innerHTML = '⏳ Restore in progress: ' + (data.message || data.status)
-                        + (etaText ? '<br>ETA: ' + etaText : '');
+                    statusEl.textContent = '⏳ Restore in progress: ' + (data.message || data.status);
+                    if (etaText) statusEl.append(document.createElement('br'), 'ETA: ' + etaText);
                     statusEl.style.color = '#e65100';
                 } else {
                     // Check the latest message date
@@ -424,7 +431,11 @@ const accessDeniedHTML = `
 </html>
 `;
 
-// Restore in progress page
+function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// Restore in progress page. What the backup service says goes into it as text.
 function restoreInProgressHTML(status) {
     const eta = status.eta || {};
     const mins = eta.estimatedMinutesRemaining;
@@ -487,10 +498,10 @@ function restoreInProgressHTML(status) {
         <h1>Yesterday is restoring</h1>
         <div class="status">A new backup is being loaded. The system will be available shortly.</div>
         <div class="spinner"></div>
-        <div class="phase">${phaseLabel}</div>
-        <div class="eta">ETA: ${etaText}</div>
-        ${progress ? `<div class="progress-text">${progress}</div>` : ''}
-        ${status.filesRemaining ? `<div class="progress-text">${status.filesRemaining} files remaining</div>` : ''}
+        <div class="phase">${escapeHtml(phaseLabel)}</div>
+        <div class="eta">ETA: ${escapeHtml(etaText)}</div>
+        ${progress ? `<div class="progress-text">${escapeHtml(progress)}</div>` : ''}
+        ${status.filesRemaining ? `<div class="progress-text">${escapeHtml(status.filesRemaining)} files remaining</div>` : ''}
         <div class="info">This page refreshes automatically every 30 seconds.</div>
     </div>
 </body>
@@ -553,8 +564,9 @@ function isInternalDockerIP(ip) {
     return false;
 }
 
-// Middleware to check authentication
-function requireAuth(req, res, next) {
+// Work out who is asking, and record it on the request. Returns false when they must log in.
+// Used for ordinary requests and for WebSocket upgrades, which never reach Express.
+function identify(req) {
     const clientIP = getClientIP(req);
     console.log(`[AUTH CHECK] Client IP: ${clientIP}, x-forwarded-for: ${req.headers['x-forwarded-for']}, x-real-ip: ${req.headers['x-real-ip']}, remoteAddress: ${req.connection.remoteAddress}`);
 
@@ -563,7 +575,7 @@ function requireAuth(req, res, next) {
         req.userPermission = 'Admin';
         req.username = 'internal-docker';
         console.log(`[INTERNAL] Allowing internal Docker request from ${clientIP}`);
-        return next();
+        return true;
     }
 
     // Bypass authentication for permanently whitelisted IPs
@@ -572,14 +584,34 @@ function requireAuth(req, res, next) {
         req.userPermission = 'Admin';
         req.username = `permanent-whitelist:${source}`;
         console.log(`[PERMANENT WHITELIST] Allowing request from ${clientIP} (${source})`);
-        return next();
+        return true;
     }
 
     if (isWhitelisted(clientIP)) {
         req.userPermission = ipWhitelist[clientIP].permission;
         req.username = ipWhitelist[clientIP].username;
-        return next();
+        return true;
     }
+
+    return false;
+}
+
+// Whether the person identify() found may use the port the request came in on.
+function mayUsePort(req) {
+    const port = req.headers['x-forwarded-port'];
+    const adminOnlyPorts = ['8447', '8448']; // PHPMyAdmin, Mailhog
+
+    if (adminOnlyPorts.includes(port) && req.userPermission !== 'Admin') {
+        console.log(`Non-admin user ${req.username} attempted to access admin port ${port}`);
+        return false;
+    }
+
+    return true;
+}
+
+// Middleware to check authentication
+function requireAuth(req, res, next) {
+    if (identify(req)) return next();
 
     res.status(200).send(loginPageHTML.replace('{{ERROR}}', ''));
 }
@@ -622,14 +654,24 @@ app.get('/auth/me', requireAuth, (req, res) => {
 
 // Handle login
 app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({ extended: true }), async (req, res) => {
-    const { username, password, token } = req.body;
+    try {
+        await handleLogin(req, res);
+    } catch (err) {
+        console.error('Login failed with an error:', err.message);
+        res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid credentials</div>'));
+    }
+});
+
+async function handleLogin(req, res) {
+    const { username, password, token } = req.body || {};
     const clientIP = getClientIP(req);
 
-    if (!username || !password || !token) {
+    if (!username || !password || !token ||
+        typeof username !== 'string' || typeof password !== 'string' || typeof token !== 'string') {
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Username, password, and token required</div>'));
     }
 
-    const user = users[username];
+    const user = Object.hasOwn(users, username) ? users[username] : null;
     if (!user) {
         console.log(`Login attempt for unknown user: ${username} from ${clientIP}`);
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid credentials</div>'));
@@ -668,16 +710,11 @@ app.post('/auth/login', loginLimiter, bodyParser.json(), bodyParser.urlencoded({
         await handleFailedLogin(user);
         return res.send(loginPageHTML.replace('{{ERROR}}', '<div class="error">Invalid token</div>'));
     }
-});
+}
 
-// Health check
+// Health check. Anybody can read it, so it says nothing else.
 app.get('/health', (req, res) => {
-    res.json({
-        status: 'ok',
-        users: Object.keys(users).length,
-        whitelisted_ips: Object.keys(ipWhitelist).length,
-        permanent_whitelist: permanentWhitelist.map(e => ({ ip: e.ip, source: e.source }))
-    });
+    res.json({ status: 'ok' });
 });
 
 // CORS preflight for public endpoints
@@ -755,7 +792,7 @@ app.get('/api/current-backup', (req, res) => {
 // Admin endpoints (require ADMIN_KEY)
 function requireAdminKey(req, res, next) {
     const key = req.headers['x-admin-key'] || req.query.admin_key;
-    if (key !== ADMIN_KEY) {
+    if (!ADMIN_KEY || key !== ADMIN_KEY) {
         return res.status(403).json({ error: 'Invalid admin key' });
     }
     next();
@@ -864,22 +901,44 @@ app.delete('/admin/users/:username', requireAdminKey, async (req, res) => {
 
 // Middleware to check admin permissions for admin-only ports
 function checkAdminPorts(req, res, next) {
-    const port = req.headers['x-forwarded-port'];
-    const adminOnlyPorts = ['8447', '8448']; // PHPMyAdmin, Mailhog
-
-    if (adminOnlyPorts.includes(port) && req.userPermission !== 'Admin') {
-        console.log(`Non-admin user ${req.username} attempted to access admin port ${port}`);
-        return res.status(403).send(accessDeniedHTML);
-    }
+    if (!mayUsePort(req)) return res.status(403).send(accessDeniedHTML);
 
     next();
 }
 
-// Port-based routing - all traffic goes through this with requireAuth
-app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
+// We know a visitor by their IP address, so a request that another website makes their browser send looks
+// like theirs. Reading a page that way does no harm, because the other website cannot see the answer. A
+// change does, so one is only accepted from our own pages, whichever port they are on. The API's port
+// is left out: it asks for its own login, which another website does not have.
+function refuseOtherWebsites(req, res, next) {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.headers['x-forwarded-port'] === '8193') return next();
+    if (isFromAnotherWebsite(req)) return res.status(403).send('This has to be done from a Yesterday page.');
+
+    next();
+}
+
+function isFromAnotherWebsite(req) {
+    // Browsers send this themselves, and a page cannot change it. Older ones send only the origin.
+    // "same-site" covers every other host under the same domain, so then the origin must be our own host.
+    const site = req.headers['sec-fetch-site'];
+    if (site && site !== 'same-site') return site === 'cross-site';
+
+    const origin = req.headers.origin;
+    if (!origin) return site === 'same-site';
+    try {
+        return new URL(origin).hostname !== new URL(`https://${req.headers.host}`).hostname;
+    } catch (e) {
+        return true;
+    }
+}
+
+// Port-based routing - all traffic goes through this, after requireAuth or handleUpgrade.
+//
+// Never set ws: true here. The proxy would then listen for WebSocket upgrades itself, on the server
+// rather than in Express, and pass them to the backends with no login check.
+const portProxy = createProxyMiddleware({
     target: 'http://yesterday-index:80',
     changeOrigin: true,
-    ws: true,  // Enable WebSocket support for hot reload
     timeout: 30000,  // 30 second timeout
     proxyTimeout: 30000,
     cookieDomainRewrite: {
@@ -947,6 +1006,12 @@ app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
         const port = req.headers['x-forwarded-port'];
         console.error(`Proxy error after ${duration}ms:`, err.message, 'Path:', req.path, 'Port:', port);
 
+        // For a WebSocket this is the bare socket, which cannot carry an error page.
+        if (typeof res.status !== 'function') {
+            res.destroy();
+            return;
+        }
+
         // Check if a restore is in progress by querying yesterday-api
         const statusReq = http.request({
             hostname: 'yesterday-api',
@@ -997,7 +1062,24 @@ app.use(requireAuth, checkAdminPorts, createProxyMiddleware({
 
         statusReq.end();
     }
-}));
+});
+
+app.use(requireAuth, checkAdminPorts, refuseOtherWebsites, portProxy);
+
+// WebSocket upgrades (hot reload on the dev sites, live updates in Mailhog). Any request can ask to
+// upgrade, and a backend that does not upgrade answers it as an ordinary page.
+function handleUpgrade(req, socket, head) {
+    socket.on('error', () => socket.destroy());
+
+    const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+
+    if (!identify(req)) return refuse('401 Unauthorized');
+    if (!mayUsePort(req)) return refuse('403 Forbidden');
+
+    // Express sets this on ordinary requests, and the router needs it.
+    req.path = req.url.split('?')[0];
+    portProxy.upgrade(req, socket, head);
+}
 
 // Start server
 async function start() {
@@ -1012,13 +1094,14 @@ async function start() {
     // Clean up whitelist every hour
     setInterval(cleanupWhitelist, 60 * 60 * 1000);
 
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
         console.log(`2FA Gateway listening on port ${PORT}`);
-        console.log(`Admin key: ${ADMIN_KEY}`);
+        console.log(`Admin endpoints: ${ADMIN_KEY ? 'enabled' : 'off, YESTERDAY_ADMIN_KEY is not set'}`);
         console.log(`Authentication: Password + TOTP`);
         console.log(`Permission levels: Support (default), Admin`);
         console.log(`Brute force protection: Enabled (${MAX_FAILED_ATTEMPTS} attempts, ${ACCOUNT_LOCK_DURATION/60000} min lock)`);
     });
+    server.on('upgrade', handleUpgrade);
 }
 
 start();

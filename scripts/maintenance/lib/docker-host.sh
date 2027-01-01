@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 #
-# Profile: the Docker host (this machine: batch-prod, Loki, the edge tier, the
-# status container). The orchestrator runs here, so it cannot watch its own
-# reboot. It drains, patches and reboots; freegle-maint-resume.service (enabled,
+# Profile: the Docker host (this machine: batch-prod, Loki, the edge tier).
+# The orchestrator runs here, so it cannot watch its own reboot. It drains, patches and reboots; freegle-maint-resume.service (enabled,
 # but conditional on the resume marker) runs `freegle-maint resume` at boot and
 # does the verification. The lock stays held across the reboot.
 #
@@ -12,7 +11,6 @@
 
 MAINT_DOCKER_APT_EXCLUDE="${MAINT_DOCKER_APT_EXCLUDE:-^(docker-ce.*|containerd\\.io|docker-compose-plugin|docker-buildx-plugin)$}"
 MAINT_DOCKER_UP_TIMEOUT="${MAINT_DOCKER_UP_TIMEOUT:-1500}"
-MAINT_STATUS_CONTAINER="${MAINT_STATUS_CONTAINER:-freegledocker-status}"
 
 docker_snapshot() {  # <file>: running containers and whether each has a health check
   rq local "docker ps --format '{{.Names}}' | sort | while read -r c; do printf '%s %s\n' \"\$c\" \"\$(docker inspect -f '{{if .State.Health}}health{{else}}nohealth{{end}}' \"\$c\")\"; done" > "$1"
@@ -132,10 +130,9 @@ docker_resume() {
   [ -n "$host" ] || die "batch-prod cannot reach its database after boot"
   batch_ripple_lock_discipline
   [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 localhost:3100/ready)" = 200 ] || die "Loki is not ready"
-  [ "$(docker inspect -f '{{.State.Status}}' "$MAINT_STATUS_CONTAINER" 2>/dev/null)" = running ] || die "the status container is not running"
   monit_settled local "$RUN_DIR/monit-docker.after"
   svc_compare local "$RUN_DIR/services-docker.before"
 
   phase finished
-  finish_ok "Docker host: patched and rebooted ($REBOOT_WHY); containers back, batch scheduler running against $host, Loki and status up"
+  finish_ok "Docker host: patched and rebooted ($REBOOT_WHY); containers back, batch scheduler running against $host, Loki up"
 }

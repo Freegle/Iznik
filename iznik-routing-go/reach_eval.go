@@ -63,8 +63,10 @@ const (
 	evalMaxItems  = 1000
 )
 
-// evalCacheCap bounds the label cache; a var so a test can cross it cheaply.
-var evalCacheCap = 20000
+// evalCacheCap bounds the label cache; a var so a test can cross it cheaply. It has to hold every live
+// post, about 70,000 since Browse went back 90 days, or labels are thrown out and read again long before
+// their ten minutes are up. A label is about 2.5KB, so a full cache is about 300MB.
+var evalCacheCap = 100000
 
 // evalRecentGrace is how long an entry a request has just loaded OR relied on
 // is immune from eviction: the window between evalLoad (which touches every
@@ -99,29 +101,38 @@ type evalRow struct {
 	unionSecs  float32
 }
 
-// evalRowLoader fetches candidate rows; a var so tests can inject rows
-// without a database. The default reads the same MySQL the spatial loaders
-// use; nil db means "unavailable".
-var evalRowLoader = func(ids []uint64) ([]evalRow, error) {
+// evalRowLoader fetches candidate rows, and evalBudgetLoader the same rows without their labels, for posts
+// whose label is still cached. Vars so tests can inject rows without a database.
+var (
+	evalRowLoader    = func(ids []uint64) ([]evalRow, error) { return readEvalRows(ids, true) }
+	evalBudgetLoader = func(ids []uint64) ([]evalRow, error) { return readEvalRows(ids, false) }
+)
+
+// readEvalRows reads the same MySQL the spatial loaders use; nil db means "unavailable".
+func readEvalRows(ids []uint64, withLabels bool) ([]evalRow, error) {
 	db := groupsDB
 	if db == nil {
 		return nil, errNoEvalDB
 	}
 	ph := make([]string, len(ids))
 	args := make([]interface{}, 0, len(ids)+1)
-	// A label staged for the NEXT partition (reach_labels_next, stamped with
-	// reach_labels_next_fp) is used only when that stamp is THIS engine's
-	// partition; otherwise the live column decides, exactly as before. That
-	// is what makes a partition cutover atomic: the moment a node boots the
-	// new artifacts, every staged post switches with it, and nothing was
-	// mutated to get there. An engine with no fingerprint (nil) never matches.
-	args = append(args, liveReachPartFP())
+	labelCol := "NULL"
+	if withLabels {
+		// A label staged for the NEXT partition (reach_labels_next, stamped with
+		// reach_labels_next_fp) is used only when that stamp is THIS engine's
+		// partition; otherwise the live column decides, exactly as before. That
+		// is what makes a partition cutover atomic: the moment a node boots the
+		// new artifacts, every staged post switches with it, and nothing was
+		// mutated to get there. An engine with no fingerprint (nil) never matches.
+		labelCol = "COALESCE(IF(rr.reach_labels_next_fp = ?, rr.reach_labels_next, NULL), rr.reach_labels)"
+		args = append(args, liveReachPartFP())
+	}
 	for i, id := range ids {
 		ph[i] = "?"
 		args = append(args, id)
 	}
 	rows, err := db.Query(
-		"SELECT rr.msgid, COALESCE(IF(rr.reach_labels_next_fp = ?, rr.reach_labels_next, NULL), rr.reach_labels), "+
+		"SELECT rr.msgid, "+labelCol+", "+
 			"rr.tick, rr.max_drive_min, rr.schedule, rr.rejected_groups, rr.status, rr.origin_union_secs, "+
 			"(SELECT mg.groupid FROM messages_groups mg WHERE mg.msgid = rr.msgid AND mg.deleted = 0 ORDER BY mg.arrival ASC LIMIT 1) "+
 			"FROM rippling_reach rr WHERE rr.msgid IN ("+
@@ -403,61 +414,58 @@ func handleReachEval() fiber.Handler {
 }
 
 // evalLoad fills the label/budget caches for any of the ids not already
-// cached. One indexed query; decode failures (including a partition
-// fingerprint mismatch) cache as "no usable labels".
+// cached. Decode failures (including a partition fingerprint mismatch) cache
+// as "no usable labels". A post whose label is still good but whose budget is
+// a minute old has only its budget read again.
 func evalLoad(e *ReachEngine, ids []uint64) error {
 	now := time.Now()
 	evalMu.Lock()
-	var missing []uint64
+	var missing, stale []uint64
 	for _, id := range ids {
 		le, okL := evalLabels[id]
 		be, okB := evalBudgets[id]
-		if !okL || now.After(le.expires) || !okB || now.After(be.expires) {
+		if !okL || now.After(le.expires) || !okB {
 			missing = append(missing, id)
 			continue
 		}
-		// Still valid, so not reloaded - but this request is about to read it.
-		// Marking it used is what keeps the bound below from evicting it
-		// between here and the verdict loop; without this, a request that
-		// crossed the cap lost the cached part of its own candidate set and
-		// answered a partial discover (34 of 591 posts, 2026-09-05 20:16).
+		if now.After(be.expires) {
+			stale = append(stale, id)
+		}
+		// This request is about to read it. Marking it used is what keeps the
+		// bound below from evicting it between here and the verdict loop; without
+		// this, a request that crossed the cap lost the cached part of its own
+		// candidate set and answered a partial discover (34 of 591 posts,
+		// 2026-09-05 20:16).
 		be.used = now
 		evalBudgets[id] = be
 	}
 	evalMu.Unlock()
-	if len(missing) == 0 {
-		return nil
-	}
 
-	loaded, err := evalRowLoader(missing)
-	if err != nil {
-		return err
+	var loaded, budgets []evalRow
+	var err error
+	if len(missing) > 0 {
+		if loaded, err = evalRowLoader(missing); err != nil {
+			return err
+		}
+	}
+	if len(stale) > 0 {
+		if budgets, err = evalBudgetLoader(stale); err != nil {
+			return err
+		}
+	}
+	if len(missing)+len(stale) == 0 {
+		return nil
 	}
 
 	evalMu.Lock()
 	defer evalMu.Unlock()
-	seen := make(map[uint64]bool, len(missing))
-	for _, r := range loaded {
+	seen := make(map[uint64]bool, len(missing)+len(stale))
+	keepBudget := func(r evalRow) {
 		seen[r.msgid] = true
-
-		var lbl *ReachLabels
-		var lblEng *ReachEngine
-		if len(r.blob) > 0 {
-			if decoded, eng, err := viewLabelsAnyBuild(r.blob); err == nil {
-				lbl, lblEng = decoded, eng
-			}
-		}
 		var rejected []int64
 		if r.rejected != "" {
 			_ = json.Unmarshal([]byte(r.rejected), &rejected)
 		}
-		ttl := evalLabelTTL
-		if lbl == nil {
-			// A row mid-backfill grows a label soon: re-check on the short
-			// TTL rather than pinning "no labels" for the full label TTL.
-			ttl = evalBudgetTTL
-		}
-		evalLabels[r.msgid] = evalLabelEntry{lbl: lbl, eng: lblEng, expires: now.Add(ttl)}
 		evalBudgets[r.msgid] = evalBudgetEntry{
 			used:       now,
 			secs:       currentBudgetSecs(r.tick, r.maxMin, r.schedule),
@@ -470,8 +478,28 @@ func evalLoad(e *ReachEngine, ids []uint64) error {
 			expires:    now.Add(evalBudgetTTL),
 		}
 	}
+	for _, r := range loaded {
+		var lbl *ReachLabels
+		var lblEng *ReachEngine
+		if len(r.blob) > 0 {
+			if decoded, eng, err := viewLabelsAnyBuild(r.blob); err == nil {
+				lbl, lblEng = decoded, eng
+			}
+		}
+		ttl := evalLabelTTL
+		if lbl == nil {
+			// A row mid-backfill grows a label soon: re-check on the short
+			// TTL rather than pinning "no labels" for the full label TTL.
+			ttl = evalBudgetTTL
+		}
+		evalLabels[r.msgid] = evalLabelEntry{lbl: lbl, eng: lblEng, expires: now.Add(ttl)}
+		keepBudget(r)
+	}
+	for _, r := range budgets {
+		keepBudget(r)
+	}
 	// Ids with no reach row at all: cache as no-labels so repeats stay cheap.
-	for _, id := range missing {
+	for _, id := range append(missing, stale...) {
 		if !seen[id] {
 			evalLabels[id] = evalLabelEntry{lbl: nil, expires: now.Add(evalBudgetTTL)}
 			evalBudgets[id] = evalBudgetEntry{used: now, expires: now.Add(evalBudgetTTL)}
@@ -486,7 +514,8 @@ func evalLoad(e *ReachEngine, ids []uint64) error {
 // evictEvalEntries brings the label cache back under its cap without touching
 // anything used in the last evalRecentGrace - the entries some request is
 // between loading (or finding still valid) and reading. Least recently used
-// first, down to half the cap so it runs rarely. Callers must hold evalMu.
+// first, down to nine tenths of the cap: that takes the posts that are no
+// longer live, where half would take live ones too. Callers must hold evalMu.
 //
 // The bound used to be a reset of both maps, applied inside evalLoad right
 // after it had filled them. The request that crossed the cap therefore found
@@ -509,7 +538,7 @@ func evictEvalEntries(now time.Time) {
 		}
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].used.Before(cands[j].used) })
-	excess := len(evalLabels) - evalCacheCap/2
+	excess := len(evalLabels) - evalCacheCap*9/10
 	for _, c := range cands {
 		if excess <= 0 {
 			break

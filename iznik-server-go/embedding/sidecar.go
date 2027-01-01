@@ -53,6 +53,19 @@ func EmbedBatch(texts []string) ([][]float32, error) {
 	return embedBatchViaSidecar(texts)
 }
 
+// MaxSearchChars is as much of a search term as is worth embedding. Longer terms are cut, which
+// keeps the cost of one search small whatever is typed.
+const MaxSearchChars = 200
+
+// SearchTerm cuts a search term to MaxSearchChars characters.
+func SearchTerm(term string) string {
+	r := []rune(term)
+	if len(r) > MaxSearchChars {
+		return string(r[:MaxSearchChars])
+	}
+	return term
+}
+
 // EmbedQuery embeds a single search query. Checks the in-memory LRU cache
 // first; on a miss, uses the native ONNX pool when available, otherwise calls
 // the HTTP sidecar. The result is stored in the cache for future lookups.

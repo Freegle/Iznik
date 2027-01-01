@@ -1,13 +1,13 @@
 # Freegle Spatial Server (`iznik-routing-go`)
 
-A single Go HTTP server providing geographic intelligence for Freegle. It exposes **two listeners** with identical endpoints but different authentication:
+A single Go HTTP server providing geographic intelligence for Freegle. It exposes **two listeners**:
 
 | Port | Auth | Purpose |
 |------|------|---------|
 | **8194** (internal) | None | Trusted backend services (apiv2, batch) within the Docker network |
-| **8196** (external) | JWT (moderators only) | Browser clients — powers the modtools Rippling Explorer |
+| **8196** (external) | JWT, moderators only | ModTools' map pages: only the routes they call |
 
-This means the same spatial capabilities (isochrones, nearby freeglers, group boundaries) are available to both internal services and authenticated moderators, without duplicating code or deploying two containers.
+One container serves both, without duplicating code.
 
 > This is the **"travel-time mapper"** half of Freegle's spatial system. The
 > **"finder"** half — the nearest-neighbour / within-area index it calls for
@@ -23,7 +23,9 @@ This means the same spatial capabilities (isochrones, nearby freeglers, group bo
 
 Set `REACH_DIR_PREV` alongside `REACH_DIR` to keep the PREVIOUS partition build loaded after a map refresh: stored labels embed their build's fingerprint and every evaluator routes each blob to the build that can read it, so the re-backfill becomes a rolling migration instead of a site-wide "nolabels" window (costs a second resident graph+matrices, ~5GB).
 
-All endpoints are available on both ports. On the external port (8196) every `/v1/*` endpoint requires a valid JWT passed as `?jwt=<token>` or an `Authorization` header; `/health` and `/demo` are always open.
+Every endpoint is on the internal port. The external port (8196) serves only the `/v1` routes in `externalRoutes` (`middleware.go`), the ones ModTools calls, and answers 404 for the rest. Each needs a JWT, as `?jwt=<token>` or an `Authorization` header, for a live session of someone with system role Moderator, Support or Admin, or who moderates or owns a community: 401 without a session, 403 for anyone else, 503 if the database cannot be asked. `/health` and `/swagger` are always open.
+
+On the external port one person runs at most two graph computations at once and the rest of theirs wait; past 16 in flight they get 429. External requests together use at most half the compute slots, so the API's internal calls always have the rest (`computegate.go`).
 
 | Endpoint | Description |
 |----------|-------------|

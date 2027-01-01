@@ -101,6 +101,9 @@ class ChatMessage extends Model implements Auditable
     public const PROCESSFAIL_REPLY_WITHDRAWN = 'ReplyWithdrawn';
     // The post was taken or withdrawn while the reply was waiting for its sender's answer.
     public const PROCESSFAIL_POST_GONE = 'ReplyPostGone';
+    // Not a failure: set by the Go API when a replier changes the items they asked for, so the
+    // new text is checked again without telling the giver a second time. Cleared once processed.
+    public const PROCESSING_TEXT_CHANGED = 'TextChanged';
 
     public const TYPE_DEFAULT = 'Default';
     public const TYPE_SYSTEM = 'System';

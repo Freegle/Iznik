@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 covers:
   - frontend-nginx.conf
@@ -31,6 +31,11 @@ flowchart LR
 
 - **Writes.** Every tus protocol request goes to `tusd`, which writes `<id>` and
   `<id>.info` into the `tusd-spool` volume. tusd knows nothing about the bucket.
+  An upload may be at most 50 MB (tusd's `-max-size` and nginx's
+  `client_max_body_size`). Nothing is deleted on request: tusd runs with
+  `-disable-termination`, and frontend-nginx answers a `DELETE` with 204 itself, so the
+  uploader carries on quietly when somebody removes a photo that is still going up. The
+  load balancer refuses one address above 50 requests a second or 60 open at once.
 - **The pusher** (`images:push-spool`, scheduled every minute in `batch-prod` while
   `IMAGE_STORE_ENABLED` is on) treats an upload as complete when the bytes are exactly as
   long as the `.info` declared and have not changed for a grace period. It stores the
@@ -94,7 +99,8 @@ Every upload that is not in the spool answers with whatever the bucket says (401
 404, a 5xx) until the bucket answers again. Nothing can be done about them locally; the
 pusher deleted each local copy only after the bucket confirmed it held the object. The
 uploads of the last minute or two are still in the spool and keep serving from there.
-The delivery cache serves stale copies where it has them.
+The delivery cache serves stale copies where it has them. It never follows a redirect from the image
+proxy: a redirect counts as a failed image.
 
 The pusher stops at the first object that meets an unavailable store, reports
 `ObjectStoreUnavailable` to Sentry, and counts nothing as failed: uploads stay in the

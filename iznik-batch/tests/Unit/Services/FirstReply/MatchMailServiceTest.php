@@ -29,6 +29,7 @@ class MatchMailServiceTest extends TestCase
         // and the reach-notified stamp are both keyed on who was ACTUALLY mailed
         // rather than who was picked.
         Mail::fake();
+        config(['freegle.api.search_matches_key' => 'test-search-matches-key']);
         DB::statement('DELETE FROM firstreply_scouts');
         DB::statement('DELETE FROM rippling_reach');
 

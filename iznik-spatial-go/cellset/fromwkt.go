@@ -30,6 +30,11 @@ func FromGeometry(g geom.Geometry) (*CellSet, error) {
 	if len(edges) == 0 {
 		return nil, fmt.Errorf("cellset: no polygon rings in geometry")
 	}
+	for _, e := range edges {
+		if !onEarth(e.x1, e.y1) || !onEarth(e.x2, e.y2) {
+			return nil, fmt.Errorf("cellset: coordinate outside longitude -180..180, latitude -90..90")
+		}
+	}
 
 	env := g.Envelope()
 	min, max, ok := env.MinMaxXYs()
@@ -60,6 +65,23 @@ func FromGeometry(g geom.Geometry) (*CellSet, error) {
 	if uint64(cols)*uint64(rows) > MaxCells {
 		return nil, fmt.Errorf("cellset: %d x %d = %d cells exceeds the %d limit",
 			cols, rows, uint64(cols)*uint64(rows), uint64(MaxCells))
+	}
+
+	if cols > MaxSide || rows > MaxSide {
+		return nil, fmt.Errorf("cellset: %d x %d cells exceeds the %d cells a side limit", cols, rows, MaxSide)
+	}
+	// Each edge is bucketed into every row it crosses, so the total of those
+	// is what the bucketing allocates. Count it before allocating anything.
+	var edgeRows uint64
+	for _, e := range edges {
+		r1, r2 := rowIndex(e.y1), rowIndex(e.y2)
+		if r1 > r2 {
+			r1, r2 = r2, r1
+		}
+		edgeRows += uint64(r2-r1) + 1
+		if edgeRows > MaxEdgeRows {
+			return nil, fmt.Errorf("cellset: polygon edges cross more than %d rows in total", MaxEdgeRows)
+		}
 	}
 
 	cs := newCellSet(minCol, minRow, cols, rows)
@@ -137,6 +159,24 @@ func FromGeometry(g geom.Geometry) (*CellSet, error) {
 	}
 
 	return cs, nil
+}
+
+// MaxSide is the most cells FromGeometry accepts along either side: 40,000
+// cells is 12 degrees, enough for the whole of Great Britain north to south
+// (about 11 degrees). The largest reach measured is about 2,700 x 4,500 cells.
+const MaxSide = 40000
+
+// MaxEdgeRows caps the total of rows crossed by all of a polygon's edges,
+// which is what bucketing the edges by row costs (4 bytes each, so 128MB at
+// most). A polygon's edges cross each row a few times over, so a real reach
+// of 2,700 rows comes to well under a million, and a community area at the
+// full 40,000 rows could cross each row 800 times before reaching it.
+const MaxEdgeRows = 32 << 20
+
+// onEarth reports whether a point is a real longitude and latitude. NaN is
+// not.
+func onEarth(x, y float64) bool {
+	return x >= -180 && x <= 180 && y >= -90 && y <= 90
 }
 
 type edge struct {

@@ -220,6 +220,22 @@ func TestBulkInterest(t *testing.T) {
 	// Re-expressing must NOT add a second chat message — the thread stays clean.
 	db.Raw("SELECT COUNT(*) FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&chatCount)
 	assert.Equal(t, int64(1), chatCount, "re-express updates the existing chat message, not a new one")
+	var reason string
+	db.Raw("SELECT COALESCE(processingfailreason, '') FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&reason)
+	assert.Equal(t, "TextChanged", reason, "a changed message is checked again without telling the giver again")
+
+	// A message a moderator rejected stays rejected when the replier changes their request.
+	db.Exec("UPDATE chat_messages SET reviewrequired = 0, reviewrejected = 1 WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID)
+	post(2)
+	var rejected int
+	db.Raw("SELECT reviewrejected FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&rejected)
+	assert.Equal(t, 1, rejected, "changing the request does not undo a moderator's rejection")
+	// A message held for review stays held.
+	db.Exec("UPDATE chat_messages SET reviewrequired = 1, reviewrejected = 0 WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID)
+	post(3)
+	var held int
+	db.Raw("SELECT reviewrequired FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&held)
+	assert.Equal(t, 1, held, "changing the request keeps a held message in review")
 
 	// Quantity 0 → withdrawn.
 	post(0)
@@ -372,7 +388,18 @@ func TestBulkInterestOnBehalf(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// The offerer records the replier's interest on their behalf.
+	// Nobody can be recorded as interested before they have replied.
+	require.Equal(t, 403, postAs(getToken(t, ownerID), wanterID, 2))
+
+	// A message about the post to the volunteers is not a reply to the giver.
+	modChatID := CreateTestChatRoom(t, wanterID, nil, &groupID, "User2Mod")
+	db.Exec("INSERT INTO chat_messages (chatid, userid, refmsgid, message, date) VALUES (?, ?, ?, 'About this post', NOW())", modChatID, wanterID, msgID)
+	require.Equal(t, 403, postAs(getToken(t, ownerID), wanterID, 2))
+
+	// The replier registers interest; the offerer then changes the quantity for them.
+	require.Equal(t, 200, postAs(getToken(t, wanterID), wanterID, 1))
+	var before string
+	db.Raw("SELECT message FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&before)
 	require.Equal(t, 200, postAs(getToken(t, ownerID), wanterID, 2))
 	var qty int
 	var state string
@@ -380,10 +407,13 @@ func TestBulkInterestOnBehalf(t *testing.T) {
 	assert.Equal(t, 2, qty, "interest is recorded against the replier, not the offerer")
 	assert.Equal(t, "Interested", state)
 
-	// The consolidated Interested chat message is attributed to the replier.
+	// The replier's Interested message is still the one they wrote.
 	var chatCount int64
 	db.Raw("SELECT COUNT(*) FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&chatCount)
 	assert.Equal(t, int64(1), chatCount)
+	var after string
+	db.Raw("SELECT message FROM chat_messages WHERE refmsgid = ? AND userid = ? AND type = 'Interested'", msgID, wanterID).Scan(&after)
+	assert.Equal(t, before, after)
 
 	// No interest row leaks onto the offerer.
 	var ownerRows int64

@@ -12,12 +12,10 @@ package amp
 
 import (
 	"crypto/hmac"
-	"crypto/md5"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"log"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -27,6 +25,7 @@ import (
 	"github.com/freegle/iznik-server-go/database"
 	"github.com/freegle/iznik-server-go/message"
 	"github.com/freegle/iznik-server-go/misc"
+	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/utils"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -250,20 +249,11 @@ func getUserInfo(userID uint64) userInfo {
 		Fullname  *string
 		Firstname *string
 		Lastname  *string
-		ImageID   *uint64
-		ImageURL  *string
-		Email     *string
 	}
 
-	// Query user info with image and preferred email for Gravatar fallback.
-	// Email is in users_emails table, not users table.
 	db.Table("users u").
-		Select("u.id, u.fullname, u.firstname, u.lastname, ui.id AS imageid, ui.url AS imageurl, ue.email AS email").
-		Joins("LEFT JOIN users_images ui ON ui.userid = u.id").
-		Joins("LEFT JOIN users_emails ue ON ue.userid = u.id").
+		Select("u.id, u.fullname, u.firstname, u.lastname").
 		Where("u.id = ?", userID).
-		Order("ui.default DESC, ui.id ASC, ue.preferred DESC").
-		Limit(1).
 		Scan(&result)
 
 	// Build display name - same logic as chat/chatroom.go
@@ -284,39 +274,13 @@ func getUserInfo(userID uint64) userInfo {
 	if name == "" {
 		name = "Freegler"
 	}
-
-	// Build profile image URL - match Laravel AmpEmail trait logic
-	imageDomain := os.Getenv("IMAGE_DOMAIN")
-	if imageDomain == "" {
-		imageDomain = "images.ilovefreegle.org"
-	}
-	deliveryDomain := os.Getenv("DELIVERY_DOMAIN")
-	if deliveryDomain == "" {
-		deliveryDomain = "delivery.ilovefreegle.org"
-	}
-
-	var imageURL string
-	if result.ImageURL != nil && *result.ImageURL != "" {
-		// External URL exists, use it directly
-		imageURL = *result.ImageURL
-	} else if result.ImageID != nil {
-		// Build thumbnail URL from image ID
-		imageURL = "https://" + imageDomain + "/tuimg_" + strconv.FormatUint(*result.ImageID, 10) + ".jpg"
-	} else if result.Email != nil && *result.Email != "" {
-		// No custom image - use Gravatar based on email MD5
-		emailHash := md5.Sum([]byte(strings.ToLower(strings.TrimSpace(*result.Email))))
-		gravatarURL := "https://www.gravatar.com/avatar/" + hex.EncodeToString(emailHash[:]) + "?s=200&d=identicon&r=g"
-		// Route through delivery service for resizing
-		imageURL = "https://" + deliveryDomain + "/?url=" + url.QueryEscape(gravatarURL) + "&w=40"
-	} else {
-		// Fallback to default profile
-		imageURL = "https://" + imageDomain + "/defaultprofile.png"
-	}
+	// A stored name can be an email address. TidyName is what the site shows names through.
+	name = utils.TidyName(name)
 
 	return userInfo{
 		ID:       userID,
 		Name:     name,
-		ImageURL: imageURL,
+		ImageURL: user.MailAvatarURL(userID),
 	}
 }
 

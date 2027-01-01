@@ -27,14 +27,15 @@ export default class ChatAPI extends BaseAPI {
 
   async listChats(since, search, keepChat, logError) {
     return await this.$getv2(
-      '/chat?includeClosed=true',
+      '/chat',
       {
         since,
         search,
         keepChat,
         chattypes: ['User2User', 'User2Mod'],
       },
-      logError
+      logError,
+      { query: { includeClosed: true } }
     )
   }
 
@@ -51,7 +52,9 @@ export default class ChatAPI extends BaseAPI {
   }
 
   deleteMessage(messageId) {
-    return this.$delv2(`/chatmessages?id=${messageId}`)
+    return this.$delv2('/chatmessages', undefined, true, {
+      query: { id: messageId },
+    })
   }
 
   openChat(params, logError) {

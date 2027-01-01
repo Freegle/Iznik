@@ -154,6 +154,15 @@ it as a new tap: a member's app opened on the same chat every time for days.
 `google.message_id` not yet delivered (ids are kept in SharedPreferences): after a kill a genuine
 new tap can carry the history flag too, and must get through. A new tap is unaffected. `tests/e2e/app/notifications.spec.js` covers Recents, the launcher and a new tap.
 
+#### Signing out stops this phone's notifications (next release)
+
+From the next app release, signing out sends the phone's push token with `DELETE /session`
+(`pushid` in the body), and the API deletes that token's row in `users_push_notifications` for
+that member only. Their other devices keep getting notifications. This applies to ModTools too, as it
+signs out through the same `auth` store. Older apps send no token, so the row stays (as before) until
+somebody else signs in on that phone: the token is then sent again and moves to them. If the sign-out
+request fails, the app stays signed in, as it always has, and nothing changes on the server.
+
 #### Android backup and FCM tokens
 
 Android auto-backup must NOT restore Firebase's installation prefs: a restored

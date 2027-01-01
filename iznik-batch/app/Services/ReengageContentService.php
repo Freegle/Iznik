@@ -342,7 +342,7 @@ class ReengageContentService
 
             $names = [];
             foreach ($mods as $mod) {
-                $display = trim((string) $mod->fullname) !== '' ? (string) $mod->fullname : (string) $mod->firstname;
+                $display = User::nameWithoutAddress(trim((string) $mod->fullname) !== '' ? $mod->fullname : $mod->firstname);
                 // Any run of white space ends the first name, not just a plain
                 // space, so a tab, line break or non-breaking space cannot carry
                 // the rest of the name into the mail.

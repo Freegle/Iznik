@@ -274,6 +274,27 @@ class EmailTrackingModelTest extends TestCase
         $this->assertStringContainsString('p=header', $url);
     }
 
+    public function test_get_tracked_image_url_is_signed(): void
+    {
+        config(['freegle.amp.secret' => 'test-secret']);
+        $tracking = EmailTracking::createForEmail('Test', $this->uniqueEmail('tracking'));
+
+        $url = $tracking->getTrackedImageUrl('https://example.com/image.jpg', 'header');
+
+        $expected = hash_hmac('sha256', 'redirect:https://example.com/image.jpg', 'test-secret');
+        $this->assertStringContainsString('&sig=' . $expected, $url);
+    }
+
+    public function test_get_tracked_image_url_no_signature_without_secret(): void
+    {
+        config(['freegle.amp.secret' => '']);
+        $tracking = EmailTracking::createForEmail('Test', $this->uniqueEmail('tracking'));
+
+        $url = $tracking->getTrackedImageUrl('https://example.com/image.jpg', 'header');
+
+        $this->assertStringNotContainsString('sig=', $url);
+    }
+
     public function test_get_tracked_image_url_includes_scroll_percent(): void
     {
         $tracking = EmailTracking::createForEmail('Test', $this->uniqueEmail('tracking'));

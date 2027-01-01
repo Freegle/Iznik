@@ -29,8 +29,8 @@ func TestSubmitMessageSingleCall(t *testing.T) {
 		"groupid":      groupID,
 		"availablenow": 1,
 		"attachments": []map[string]interface{}{
-			{"externaluid": "submit-uid-aaa", "externalmods": map[string]bool{"ai": true}},
-			{"externaluid": "submit-uid-bbb"},
+			{"externaluid": "freegletusd-submit-uid-aaa", "externalmods": map[string]bool{"ai": true}},
+			{"externaluid": "freegletusd-submit-uid-bbb"},
 		},
 	})
 	req := httptest.NewRequest("PUT", "/api/message/submit?jwt="+token, bytes.NewBuffer(body))
@@ -69,7 +69,7 @@ func TestSubmitMessageSingleCall(t *testing.T) {
 	assert.Equal(t, int64(2), attCount)
 	var primaryUID string
 	db.Raw("SELECT externaluid FROM messages_attachments WHERE msgid = ? AND `primary` = 1 LIMIT 1", msgID).Row().Scan(&primaryUID)
-	assert.Equal(t, "submit-uid-aaa", primaryUID)
+	assert.Equal(t, "freegletusd-submit-uid-aaa", primaryUID)
 
 	// Item linked.
 	var itemCount int64
@@ -101,7 +101,7 @@ func TestSubmitMessageLinksExistingAttachment(t *testing.T) {
 	db := database.DBConn
 
 	// Simulate POST /image having already created an orphan attachment row.
-	orphanUID := "submit-link-uid-ccc"
+	orphanUID := "freegletusd-submit-link-uid-ccc"
 	db.Exec("INSERT INTO messages_attachments (msgid, externaluid, `primary`) VALUES (NULL, ?, 0)", orphanUID)
 
 	body, _ := json.Marshal(map[string]interface{}{
@@ -404,4 +404,15 @@ func TestSubmitMessageLinksNewItem(t *testing.T) {
 	db.Raw("SELECT id FROM items WHERE name = ? LIMIT 1", itemName).Scan(&itemsRowID)
 	assert.Greater(t, linkedItemID, uint64(0), "messages_items link must be created for a new item")
 	assert.Equal(t, itemsRowID, linkedItemID, "messages_items must link the correct items.id")
+}
+
+func TestPutMessageFormBodyRefusesALargeListIndex(t *testing.T) {
+	// Form bodies name list entries by index. An index over the parser's limit
+	// is refused rather than growing the list to that size.
+	req := httptest.NewRequest("PUT", "/api/message", bytes.NewBufferString("bulkitems.1001.id=1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+	assert.Equal(t, 400, resp.StatusCode)
+	assert.Contains(t, string(rsp(resp)), "Invalid request body")
 }

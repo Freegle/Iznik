@@ -787,12 +787,23 @@ class ChatNotificationService
     protected function getPreviousMessages(
         ChatRoom $chatRoom,
         ChatMessage $currentMessage,
+        ?int $recipientId = null,
         int $limit = 3
     ): Collection {
         return ChatMessage::where('chatid', $chatRoom->id)
             ->where('id', '<', $currentMessage->id)
             ->where('date', '>=', now()->subDays(90))
             ->where('reviewrejected', 0)
+            // Only what has been delivered is quoted: a message still held for review, or one that
+            // failed processing, has not reached the recipient. Their own messages they have seen.
+            ->where(function ($q) use ($recipientId) {
+                $q->where(function ($delivered) {
+                    $delivered->where('reviewrequired', 0)->where('processingsuccessful', 1);
+                });
+                if ($recipientId) {
+                    $q->orWhere('userid', $recipientId);
+                }
+            })
             ->where('deleted', 0)
             ->whereHas('user', function ($q) {
                 $q->whereNull('deleted');
@@ -826,7 +837,7 @@ class ChatNotificationService
         string $chatType
     ): void {
         // Get previous messages for context.
-        $previousMessages = $this->getPreviousMessages($chatRoom, $message);
+        $previousMessages = $this->getPreviousMessages($chatRoom, $message, $sendingTo->id);
 
         $mailable = new ChatNotification(
             $sendingTo,
@@ -860,7 +871,7 @@ class ChatNotificationService
         ChatRoom $chatRoom,
         ChatMessage $message
     ): void {
-        $previousMessages = $this->getPreviousMessages($chatRoom, $message);
+        $previousMessages = $this->getPreviousMessages($chatRoom, $message, $sendingTo->id);
 
         $mailable = new ChatNotification(
             $sendingTo,

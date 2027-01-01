@@ -26,17 +26,6 @@ class Job extends Model
     ];
 
     /**
-     * Minimum CPC (cost per click) to show a job ad. Matches the spatial
-     * server's "jobs" dataset floor and the public jobs page, so digest job
-     * ads are drawn from the same eligible pool as everything else.
-     */
-    // Kept in lockstep with WhatJobsService::MINIMUM_CPC (ingest), Go
-    // job.JOBS_MINIMUM_CPC and V1 Jobs::MINIMUM_CPC. Lowered 0.10 -> 0.08 on
-    // 2026-07-09 after WhatJobs compressed their bids to ~£0.084 — see the note
-    // on WhatJobsService::MINIMUM_CPC.
-    public const MINIMUM_CPC = 0.08;
-
-    /**
      * Candidate-pool multiplier used to break the "same N jobs forever"
      * effect for high-frequency recipients (immediate-mode digests, chat
      * notifications). We fetch this many times $limit candidates by CPC,
@@ -59,7 +48,7 @@ class Job extends Model
         $candidatePool = $limit * self::VARIETY_POOL_MULTIPLIER;
 
         // The spatial server's "jobs" dataset is the source of truth for which
-        // jobs are eligible (visible, cpc >= floor) and where they are: ask it
+        // jobs are eligible (visible) and where they are: ask it
         // for the nearest candidate ids, then enrich + re-check from MySQL.
         $ids = (new \App\Services\SpatialQueryService())->nearestIds('jobs', $lat, $lng, $candidatePool);
         if (empty($ids)) {
@@ -95,7 +84,6 @@ class Job extends Model
                 'tiebreak'
             ))
             ->whereIn('id', $ids)
-            ->where('cpc', '>=', self::MINIMUM_CPC)
             ->where('visible', 1)
             ->orderBy('cpc', 'desc')
             ->orderBy('tiebreak', 'desc')

@@ -88,6 +88,9 @@ type reachCandidateRow struct {
 	// degraded path (reachProbe non-nil) where the SQL conjunct was just the
 	// outer-bound superset and each row must be probed in Go.
 	ReachCells []byte `gorm:"column:reach_cells"`
+	// CapEdge marks a post near the edge of its author's distance cap (utils.AuthorCapEdgeSQL),
+	// which is checked again from the shown point.
+	CapEdge bool `gorm:"column:cap_edge"`
 }
 
 // blurredDistanceMiles blurs this post's real coordinates (utils.ShownPoint, deterministic —
@@ -210,11 +213,42 @@ func fetchReachCandidates(db *gorm.DB, myid uint64, latlng utils.LatLng, unseenO
 			" THEN 1 ELSE 0 END AS unseen, "+
 			"COALESCE((SELECT SUM(mlv.count) FROM messages_likes mlv WHERE mlv.msgid = ms.msgid AND mlv.type = ?), 0) AS views, "+
 			"(SELECT COUNT(*) FROM chat_messages cm WHERE cm.refmsgid = ms.msgid AND cm.type = ? AND cm.reviewrejected = 0 AND cm.reviewrequired = 0 AND NOT "+utils.ReplyHeldByQuestionSQL("cm")+") AS replies, "+
-			"rr.lat AS reach_lat, rr.lng AS reach_lng, "+reachExtentSelect(db, probe),
-			utils.MESSAGE_LIKES_VIEW, utils.CHAT_MESSAGE_INTERESTED).
+			"rr.lat AS reach_lat, rr.lng AS reach_lng, "+reachExtentSelect(db, probe)+", "+
+			capEdgeSelect,
+			utils.MESSAGE_LIKES_VIEW, utils.CHAT_MESSAGE_INTERESTED, latlng.Lat, latlng.Lng, latlng.Lat).
 		Scan(&candidates)
 
-	return filterProbed(candidates, probe)
+	return dropOutsideCap(db, filterProbed(candidates, probe), latlng)
+}
+
+// capEdgeSelect is the SELECT column a reach query adds so that the posts near the edge of their
+// author's cap can be checked from the shown point. Placeholders: viewerLat, viewerLng, viewerLat.
+const capEdgeSelect = utils.AuthorCapEdgeSQL + " AS cap_edge"
+
+// dropOutsideCap leaves out the posts near the edge of their author's cap that are outside it when
+// measured from the shown point. With none near an edge it runs no query.
+func dropOutsideCap(db *gorm.DB, cands []reachCandidateRow, latlng utils.LatLng) []reachCandidateRow {
+	var edge []uint64
+	for _, c := range cands {
+		if c.CapEdge {
+			edge = append(edge, c.ID)
+		}
+	}
+	return dropRows(cands, utils.OutsideShownCap(db, edge, float64(latlng.Lat), float64(latlng.Lng)))
+}
+
+// dropRows leaves out the posts named in drop.
+func dropRows(cands []reachCandidateRow, drop map[uint64]bool) []reachCandidateRow {
+	if len(drop) == 0 {
+		return cands
+	}
+	kept := cands[:0]
+	for _, c := range cands {
+		if !drop[c.ID] {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // reachExtentSelect picks how the reach extent (reach_wkt, the score's
@@ -290,8 +324,9 @@ func reachCandidatePoints(db *gorm.DB, myid uint64, latlng utils.LatLng, f brows
 	if probe != nil {
 		sel += ", " + rippling.ReachCellsExpr(db) + " AS reach_cells"
 	}
-	narrow(query, f).Select(sel).Scan(&candidates)
-	return filterProbed(candidates, probe)
+	sel += ", " + capEdgeSelect
+	narrow(query, f).Select(sel, latlng.Lat, latlng.Lng, latlng.Lat).Scan(&candidates)
+	return dropOutsideCap(db, filterProbed(candidates, probe), latlng)
 }
 
 // ClearCount clears the member's browse unread count in one call.
@@ -706,11 +741,9 @@ func effectiveBrowseView(c *fiber.Ctx, db *gorm.DB, myid uint64) string {
 // never clear.
 func myGroupsMsgIDs(db *gorm.DB, myid uint64) []uint64 {
 	var ids []uint64
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	// No DISTINCT: messages_spatial.msgid carries a UNIQUE index, and membership is tested by a
-	// subquery rather than a join, so nothing here can repeat a msgid. The keyword only bought a
-	// temporary table and a sort.
-	db.Table("messages_spatial ms").
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	// No DISTINCT: MyGroupsPosts gives each post once, and messages_spatial.msgid carries a UNIQUE index.
+	db.Table(posts).
 		Select("ms.msgid").
 		Where("ms.successful = 0 AND "+memberFilter+
 			" AND "+rippling.ReachPendingFilter("ms.msgid", myid), memberArgs...).
@@ -864,17 +897,17 @@ func Count(c *fiber.Ctx) error {
 // myGroupsCountUnfiltered is the plain unseen-post count for the 'mygroups' browse view: open,
 // unviewed posts in the viewer's member groups. Membership is tested via messages_groups (the
 // post's full group set), not messages_spatial.groupid — which stores only ONE group per post and
-// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). This EXISTS matches the
+// mis-attributes rippled/cross-posted messages (see myGroupsMsgIDs). It is the same test as in the
 // mygroups feed (message.Groups / myGroupsMsgIDs), so feed == badge and "Mark seen" drains to zero
 // instead of sticking on rows the feed never renders.
 func myGroupsCountUnfiltered(db *gorm.DB, myid uint64, f browsecount.Filter) uint64 {
 	var count uint64 = 0
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		// COUNT(*), not COUNT(DISTINCT ms.msgid): messages_spatial.msgid is UNIQUE and the
 		// messages_likes join matches at most one row (UNIQUE on msgid, userid, type), so no
-		// msgid can appear twice. COUNT(DISTINCT) over ~27,000 candidate rows is dedup work for
-		// an answer that cannot differ - and this runs 14,283 times a day for the nav badge.
+		// msgid can appear twice. COUNT(DISTINCT) would be work for an answer that cannot differ,
+		// and this runs 14,283 times a day for the nav badge.
 		// NB this is NOT the messages_groups case in .claude/rules/go-api-traps.md, where a join
 		// genuinely fans out and COUNT(DISTINCT messages.id) is required; nor the reach-arm
 		// COUNTs below, which go through reachCandidateQuery and were left alone.
@@ -909,8 +942,8 @@ func myGroupsCount(db *gorm.DB, myid uint64, maxDistanceMiles float64, maxMinute
 	// Haversine — the same measure the feed uses — so badge and list agree at the boundary.
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	var candidates []reachCandidateRow
-	memberFilter, memberArgs := message.ApprovedInMyGroups(db, "ms.msgid", myid)
-	narrow(db.Table("messages_spatial ms"), f).
+	posts, memberFilter, memberArgs := message.MyGroupsPosts(db, "ms", myid)
+	narrow(db.Table(posts), f).
 		Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
 		Joins("INNER JOIN messages m ON m.id = ms.msgid").
 		Joins("LEFT JOIN messages_likes ml ON ml.msgid = ms.msgid AND ml.userid = ? AND ml.type = ?", myid, utils.MESSAGE_LIKES_VIEW).
@@ -998,7 +1031,7 @@ func narrow(q *gorm.DB, f browsecount.Filter) *gorm.DB {
 // distance their own surroundings justify.
 func resolveMaxDistance(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 	if q := c.Query("maxDistance", ""); q != "" {
-		if v, err := strconv.ParseFloat(q, 64); err == nil {
+		if v, err := utils.ParseFiniteFloat(q, 64); err == nil {
 			return v
 		}
 	}
@@ -1043,7 +1076,7 @@ func resolveMaxDistance(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 // never cleared (posts 8-11 crow miles away but 30+ minutes by road).
 func resolveMaxMinutes(c *fiber.Ctx, db *gorm.DB, myid uint64) float64 {
 	if q := c.Query("maxMinutes", ""); q != "" {
-		if v, err := strconv.ParseFloat(q, 64); err == nil {
+		if v, err := utils.ParseFiniteFloat(q, 64); err == nil {
 			return v
 		}
 	}
@@ -1190,12 +1223,9 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			if len(spatialIn)+len(spatialPartial) == 0 && len(ringAdmitted) == 0 {
 				return 0, nil
 			}
-			narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f).
-				// COUNT(*): every join in that builder is 1:1 - see the note on the
-				// countQuery COUNT below.
-				Select("COUNT(*)").
-				Scan(&count)
-			return count, nil
+			// Counted with COUNT(*): every join in that builder is 1:1 - see the note on
+			// the countQuery count below.
+			return countLessOutside(db, narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f), latlng)
 		}
 		countQuery, probe := reachCandidateQuery(db, myid, latlng, true)
 		countQuery = narrow(countQuery, f)
@@ -1205,21 +1235,19 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			// the cells probe instead - same rows the feed would render.
 			var cands []reachCandidateRow
 			countQuery.
-				Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, " + rippling.ReachCellsExpr(db) + " AS reach_cells").
+				Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser, "+
+					rippling.ReachCellsExpr(db)+" AS reach_cells, "+capEdgeSelect, latlng.Lat, latlng.Lng, latlng.Lat).
 				Scan(&cands)
-			return uint64(len(filterProbed(cands, probe))), nil
+			return uint64(len(dropOutsideCap(db, filterProbed(cands, probe), latlng))), nil
 		}
-		countQuery.
-			// COUNT(*), not COUNT(DISTINCT ms.msgid). Nothing in the reach arm can repeat a
-			// msgid: messages_spatial.msgid is UNIQUE, messages and users join on their primary
-			// keys, rippling_reach.msgid IS the primary key of that table, and messages_likes
-			// has a UNIQUE (msgid, userid, type). The same builders are already used without
-			// DISTINCT to enumerate candidates on the degraded and distance-limited paths just
-			// below, where a duplicate would show up as a double-counted post - so the 1:1
-			// property is relied on either way, and the dedup was only ever paid for here.
-			Select("COUNT(*)").
-			Scan(&count)
-		return count, nil
+		// COUNT(*), not COUNT(DISTINCT ms.msgid). Nothing in the reach arm can repeat a
+		// msgid: messages_spatial.msgid is UNIQUE, messages and users join on their primary
+		// keys, rippling_reach.msgid IS the primary key of that table, and messages_likes
+		// has a UNIQUE (msgid, userid, type). The same builders are already used without
+		// DISTINCT to enumerate candidates on the degraded and distance-limited paths just
+		// below, where a duplicate would show up as a double-counted post - so the 1:1
+		// property is relied on either way, and the dedup was only ever paid for here.
+		return countLessOutside(db, countQuery, latlng)
 	}
 
 	// Distance-limited path: same membership again, but only the coordinates come back -
@@ -1234,14 +1262,28 @@ func nearbyCount(myid uint64, maxDistanceMiles float64, maxMinutes float64, f br
 			return 0, nil
 		}
 		narrow(reachCandidateQueryFromIDs(db, myid, latlng, spatialIn, spatialPartial, ringAdmitted), f).
-			Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser").
+			Select("ST_Y(ms.point) AS lat, ST_X(ms.point) AS lng, ms.msgid AS id, m.fromuser AS fromuser, "+capEdgeSelect,
+				latlng.Lat, latlng.Lng, latlng.Lat).
 			Scan(&cands)
+		cands = dropOutsideCap(db, cands, latlng)
 	} else {
 		cands = reachCandidatePoints(db, myid, latlng, f)
 	}
 
 	viewerLat, viewerLng := float64(latlng.Lat), float64(latlng.Lng)
 	return countWithinBudget(cands, viewerLat, viewerLng, maxDistanceMiles, maxMinutes), nil
+}
+
+// countLessOutside counts the rows a reach query admits, in one scan, less those near the edge of
+// their author's cap that are outside it when measured from the shown point.
+func countLessOutside(db *gorm.DB, q *gorm.DB, latlng utils.LatLng) (uint64, error) {
+	// An error leaves the count at 0, as a failed COUNT always has.
+	count, edge, _ := utils.CountWithCapEdge(q, float64(latlng.Lat), float64(latlng.Lng))
+	outside := uint64(len(utils.OutsideShownCap(db, edge, float64(latlng.Lat), float64(latlng.Lng))))
+	if outside > count {
+		return 0, nil
+	}
+	return count - outside, nil
 }
 
 // addSummaryRoadMetrics delegates to message.AddSummaryRoadMetrics — the definition moved

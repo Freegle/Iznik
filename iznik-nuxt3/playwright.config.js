@@ -282,8 +282,8 @@ module.exports = defineConfig({
               screenshot: 'off',
               video: 'off',
               contextOptions: {},
-              navigationTimeout: timeouts.navigation.default,
-              actionTimeout: timeouts.api.default,
+              // No actionTimeout or navigationTimeout: they do not reach the app's page.
+              // fixtures.js sets its time limit (APP_ACTION_TIMEOUT).
             },
           },
         ]

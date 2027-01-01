@@ -84,7 +84,6 @@ import (
 	"github.com/freegle/iznik-server-go/user"
 	"github.com/freegle/iznik-server-go/userdump"
 	"github.com/freegle/iznik-server-go/ux"
-	"github.com/freegle/iznik-server-go/visualise"
 	"github.com/freegle/iznik-server-go/volunteering"
 	"github.com/gofiber/fiber/v2"
 )
@@ -184,7 +183,7 @@ func SetupRoutes(app *fiber.App) {
 
 		// @Router /alert/{id} [get]
 		// @Summary Get alert by ID
-		// @Description Returns a single alert by ID (public access)
+		// @Description Returns a single alert by ID to Admin/Support, its sender and the moderators it went to
 		// @Tags alert
 		// @Produce json
 		// @Param id path integer true "Alert ID"
@@ -1437,21 +1436,6 @@ func SetupRoutes(app *fiber.App) {
 		// @Failure 404 {object} fiber.Error "Volunteering opportunity not found"
 		rg.Get("/volunteering/:id", volunteering.Single)
 
-		// Visualise
-		// @Router /visualise [get]
-		// @Summary Get visualisation data
-		// @Description Returns items given/taken with locations and user icons for homepage map
-		// @Tags visualise
-		// @Produce json
-		// @Param swlat query number true "Southwest latitude"
-		// @Param swlng query number true "Southwest longitude"
-		// @Param nelat query number true "Northeast latitude"
-		// @Param nelng query number true "Northeast longitude"
-		// @Param limit query integer false "Max results (default 5)"
-		// @Param context query integer false "Pagination cursor"
-		// @Success 200 {object} map[string]interface{}
-		rg.Get("/visualise", visualise.GetVisualise)
-
 		// Email Statistics (authenticated, admin only)
 		// @Router /email/stats [get]
 		// @Summary Get email tracking statistics
@@ -2219,12 +2203,12 @@ func SetupRoutes(app *fiber.App) {
 		// Domains
 		rg.Get("/domains", domain.GetDomain)
 
-		// System Logs (moderator only)
+		// System Logs (Support and Admin only)
 		systemLogsGroup := rg.Group("/modtools/systemlogs")
-		systemLogsGroup.Use(systemlogs.RequireModeratorMiddleware())
+		systemLogsGroup.Use(config.RequireSupportOrAdminMiddleware())
 		// @Router /systemlogs [get]
 		// @Summary Get system logs
-		// @Description Returns system logs (moderator only)
+		// @Description Returns system logs (Support and Admin only)
 		// @Tags systemlogs
 		// @Produce json
 		// @Security BearerAuth
@@ -2232,7 +2216,7 @@ func SetupRoutes(app *fiber.App) {
 		systemLogsGroup.Get("", systemlogs.GetLogs)
 		// @Router /systemlogs/counts [get]
 		// @Summary Get log counts by subtype
-		// @Description Returns counts of logs grouped by subtype using Loki metric queries (moderator only)
+		// @Description Returns counts of logs grouped by subtype using Loki metric queries (Support and Admin only)
 		// @Tags systemlogs
 		// @Produce json
 		// @Security BearerAuth

@@ -113,10 +113,12 @@
   </client-only>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onBeforeUnmount } from 'vue'
 import { useAuthStore } from '~/stores/auth'
 import { buildHead } from '~/composables/useBuildHead'
 import { useMe } from '~/composables/useMe'
+import { emailedLink } from '~/composables/emailedLinkSignIn'
+import { confirmEmailKey } from '~/composables/confirmEmailKey'
 import { useRoute, useRouter } from '#imports'
 
 const ExternalLink = defineAsyncComponent(
@@ -172,13 +174,11 @@ const resend = async () => {
   }
 }
 
-onMounted(async () => {
+const confirm = async () => {
   email.value = me.value?.email
 
   try {
-    await authStore.saveAndGet({
-      key,
-    })
+    await confirmEmailKey(authStore, key, me.value?.id)
 
     succeeded.value = true
   } catch (e) {
@@ -203,5 +203,35 @@ onMounted(async () => {
 
     failed.value = true
   }
+}
+
+// The link signs nobody in, so somebody who is not signed in is asked to, and the address is
+// confirmed as soon as they are. The sign-in box says why, without naming the account or address.
+// An older link still signs in (?u=&k=), so wait until that is done, and try again if they then
+// switch or sign in to another account, since the key belongs to one account only.
+let triedFor = null
+watch(
+  [() => me.value?.id, () => emailedLink.pending],
+  ([id, pending]) => {
+    if (import.meta.server || pending) {
+      return
+    }
+
+    if (!id) {
+      authStore.loginReason =
+        'To confirm this email address, sign in to the account you added it to.'
+    } else if (id !== triedFor && !succeeded.value) {
+      triedFor = id
+      authStore.loginReason = null
+      failed.value = false
+      failureReason.value = null
+      confirm()
+    }
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(() => {
+  authStore.loginReason = null
 })
 </script>

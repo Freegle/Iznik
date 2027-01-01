@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"strconv"
 	"strings"
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/gofiber/fiber/v2"
+	fiberrecover "github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/peterstace/simplefeatures/geom"
 
 	"spatial-server/cellset"
@@ -79,6 +81,9 @@ func buildPublicApp(srv *server) *fiber.App {
 		DisableStartupMessage: true,
 		ReadBufferSize:        256 * 1024,
 	})
+	// A panic in any handler answers 500 and is logged with its stack, rather
+	// than ending the process. Registered first so it covers every route.
+	api.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true}))
 
 	// Photon-compatible place search (file-backed; absent file = 503s, which
 	// is the normal state on instances without the artifact).
@@ -107,9 +112,8 @@ func buildPublicApp(srv *server) *fiber.App {
 			return c.Status(fiber.StatusNotImplemented).JSON(fiber.Map{"error": "dataset does not support containing queries"})
 		}
 
-		lng := c.QueryFloat("lng", 0)
-		lat := c.QueryFloat("lat", 0)
-		if lng == 0 && lat == 0 {
+		lng, lat, ok := queryLngLat(c)
+		if !ok {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "lng and lat required"})
 		}
 
@@ -245,7 +249,7 @@ func buildPublicApp(srv *server) *fiber.App {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
 		tol := c.QueryFloat("tolerance", 0)
-		if tol < 0 {
+		if tol < 0 || math.IsNaN(tol) || math.IsInf(tol, 0) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "tolerance must be >= 0"})
 		}
 		wkt, err := cs.ToMultiPolygonWKT(tol)
@@ -309,9 +313,8 @@ func buildPublicApp(srv *server) *fiber.App {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown dataset"})
 		}
 
-		lng := c.QueryFloat("lng", 0)
-		lat := c.QueryFloat("lat", 0)
-		if lng == 0 && lat == 0 {
+		lng, lat, ok := queryLngLat(c)
+		if !ok {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "lng and lat required"})
 		}
 		limitStr := c.Query("limit", "1")
@@ -429,6 +432,7 @@ func buildPublicApp(srv *server) *fiber.App {
 // Registered routes: POST /v1/:dataset/rebuild, POST /v1/:dataset/remove, POST /v1/:dataset/upsert.
 func buildAdminApp(srv *server) *fiber.App {
 	admin := fiber.New(fiber.Config{DisableStartupMessage: true})
+	admin.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true}))
 
 	// POST /v1/:dataset/rebuild — triggers an async full rebuild of one dataset.
 	admin.Post("/v1/:dataset/rebuild", func(c *fiber.Ctx) error {

@@ -45,6 +45,9 @@
         </span>
       </div>
     </template>
+    <p v-if="loginReason" class="text-center mb-2">
+      {{ loginReason }}
+    </p>
     <p v-if="loginType" class="text-center text-muted small mb-2">
       You usually use {{ loginType }}
     </p>
@@ -362,7 +365,7 @@ const googleLoginButton = ref(null)
 
 // Store refs
 const { loggedInEver } = storeToRefs(authStore)
-const { loginType, forceLogin } = storeToRefs(authStore)
+const { loginType, forceLogin, loginReason } = storeToRefs(authStore)
 
 // Computed
 const clientId = computed(() => {
@@ -414,7 +417,8 @@ const signUp = computed(() => {
   if (forceSignIn.value) {
     return false
   } else {
-    return !loggedInEver.value || showSignUp.value
+    // A page that says why somebody has to sign in is talking to a member, even in a new browser.
+    return (!loggedInEver.value && !loginReason.value) || showSignUp.value
   }
 })
 
@@ -992,7 +996,7 @@ async function loginGoogleApp() {
 }
 
 async function handleGoogleCredentialsResponse(response) {
-  console.log('Google login', response)
+  console.log('Google login', !!response?.credential)
   if (response?.credential) {
     loginTelemetry.submit()
   }

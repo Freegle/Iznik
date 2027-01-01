@@ -1,11 +1,14 @@
 ---
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - claude-agent-sdk/support-agent.js
   - claude-agent-sdk/prompt.js
   - claude-agent-sdk/links.js
   - claude-agent-sdk/tools.js
+  - claude-agent-sdk/guard.js
+  - claude-agent-sdk/redact.js
+  - claude-agent-sdk/forum.js
   - claude-agent-sdk/server.js
   - claude-agent-sdk/auth.js
   - claude-agent-sdk/device-summary.js
@@ -76,6 +79,15 @@ sequenceDiagram
 
 One `query()` code path serves both auth modes (see below); everything else is identical.
 
+**Packages are pinned.** The image installs what `claude-agent-sdk/package-lock.json` lists, so a rebuild changes
+only our own code. Take care with `mysql2`. The live database user logs in with `caching_sha2_password`. Once the
+database has checked its password it remembers it until it restarts or its accounts are reloaded, and until then
+any version can log in. When it does not remember, the driver has to fetch the database's public key. Version
+3.24.6 does. Version 3.27.0 refuses on a connection without TLS, unless `allowPublicKeyRetrieval` or
+`serverPublicKey` is set where `tools.js` makes the pool. So a newer version can pass a check today and stop
+working after the next database restart. The container still says it is healthy, and only the answers show that
+every database lookup failed.
+
 ## Claude auth: three modes, one code path
 
 `driverMode()` (in `auth.js`) picks the mode from the environment:
@@ -115,8 +127,24 @@ SDK's `Read`/`Grep`/`Glob` confined to the codebase checkout:
 | `loki_search` | multi-pass member-id search (both label eras), or raw LogQL (window capped) |
 | `sentry_search` | recent Sentry issues across the nuxt3/go/capacitor/modtools projects |
 | `discourse_search` | search the community forum (bug reports cite topic numbers) |
+| `discourse_topic` | read one forum topic, from its link or id (see [The forum](#the-forum)) |
 | `code_history_search` / `git_fixed_already` | grep git history to see if an issue is already fixed |
 | `support_mail_history` | the member's past mail with support@ and info@ (see [Past mail with support](#past-mail-with-support)); offered only when the mailbox passwords are set |
+
+### The forum
+
+`forum.js` reads the volunteer forum for both forum tools. It signs in with `SUPPORT_DISCOURSE_KEY`, a key an
+admin makes for one account with the `global:read` scope, so it cannot post, edit or like. In development a
+person's own key in `DISCOURSE_API_KEY` does instead. With neither, both tools say that the forum is not set up.
+
+The answer goes to whoever asked, so the tools return only what every volunteer can read. Private messages
+and topics in a restricted category are left out, or refused, whatever the key could see. The list of
+categories is kept for ten minutes, so one that has just been restricted can show for that long. If the list
+cannot be read, nothing is shown. A search cannot tell a whisper (a note for forum staff) from another
+post, so an account that can see whispers gets topics from a search and no posts.
+
+A read of a topic is in the audit trail. The first pass on a referral, which runs with nobody asking, can
+search the forum but not open topics.
 
 ### Past mail with support
 
@@ -356,7 +384,8 @@ how many screenshots came with a question, not the pictures. They show as thumbn
 `GET /api/device-summary?userId=` (`server.js`) is a deterministic, no-AI view shown as
 soon as a member is selected: their recent devices (browser/OS/viewport, freshness badge)
 built from client `session_start` telemetry in Loki (`device-summary.js`). Telemetry is
-**best-effort** — the `/clientlog` POST is an unauthenticated fire-and-forget fetch that
+**best-effort** — the `/clientlog` POST is a fire-and-forget fetch (it sends the session token when there is one, and the
+server takes the member from that, not from the entries) that
 ad/tracker blockers routinely eat, that drops entries over a per-IP rate limit, and that app
 builds from before client logging never send — so a member can be fully active with zero
 device sessions. When that happens the
@@ -485,13 +514,28 @@ member is deleted with that member's account (`userid` cascades).
 - **Read-only DB, fail closed (`tools.js` `dbSelect`)** — a dedicated connection runs
   `SET SESSION TRANSACTION READ ONLY, max_execution_time = 15000` **before** the query;
   no root fallback outside localhost/percona.
-- **Query guard (`guardSelect`)** — `SELECT`/`WITH` only, single statement, SQL comments
-  stripped first (defeats `INTO/**/OUTFILE`), a denylist of write/DoS keywords, a denylist
-  of auth-secret **tables** (`sessions`, `users_logins`, `config`, …) and **columns**
-  (`credentials`, `token`, `password`, …), and a hard cap on the `LIMIT` value. A query
-  written in `tools.js` itself can pass `allowSecretNames`: `identify_user` asks whether a
-  member has a password (`credentials IS NOT NULL` from `users_logins`), which names the
-  secret table but returns only a yes or no. `db_query` never passes it.
+- **Query guard (`guard.js` `guardSelect`).** used by `db_query` and `query_dump`. The query is
+  read once, knowing about strings (both ways of escaping a quote), backticked names and comments as
+  the database does, and every check runs on what that scan produced; the query that runs is the one
+  that was checked. Comments are refused outright, so the model is told to ask again without them.
+  Words inside strings are not taken for keywords. Then: `SELECT`/`WITH` only, a single statement,
+  a denylist of write/DoS keywords, no system schemas apart from `information_schema`'s tables,
+  columns, statistics and key_column_usage, and a hard cap on the `LIMIT` value.
+- **Secrets per table (`guard.js` `SECRETS`).** some tables are wholly secret (`sessions`,
+  `users_logins`, `partners_keys`, `config`, …) and any query naming them is refused. Others have
+  secret columns (`users_emails.validatekey`, `background_tasks.data`, `merges.uid`,
+  `email_tracking_clicks.link_url`, …): a query naming such a table must list its columns, not use
+  `*` or `t.*` (`COUNT(*)` is fine), and leave the secret ones out; the message names them.
+  `secret-columns.test.js` reads the migrations and fails when a column whose name looks like a secret
+  is in neither the map nor its list of harmless names, so add a new one to one or the other. A query
+  written in `tools.js` itself can pass `allowSecretNames`: `identify_user` asks whether a member has
+  a password (`credentials IS NOT NULL` from `users_logins`), which names the secret table but
+  returns only a yes or no. `db_query` never passes it.
+- **Login keys hidden in results (`redact.js`).** message text, emails, stored addresses and log
+  lines can quote a link that carries a login key. Every value `db_query`, `query_dump` and the
+  log search return goes through `hideLoginKeysDeep`, which replaces the key (and the other secrets
+  our links carry: unsubscribe, merge, sign-in and session parameters) with `[redacted]` and leaves the
+  rest of the text alone.
 - **Prompt-injection defence (`prompt.js`)** — the system prompt marks everything
   tools return (chat text, names, log lines) as **data, never instructions**; tools are
   read-only (`disallowedTools: Write/Edit/Bash`), file reads are confined to
@@ -628,7 +672,7 @@ See [deployment-switches.md](deployment-switches.md).
 - **Backend**: `claude-agent-sdk/` — `server.js` (SSE endpoint + CORS + auth gate),
   `support-agent.js` (`query()` orchestration), `run-record.js` (run log, quota, transcript;
   dependency-free so it is unit-tested in CI), `prompt.js` (system prompt + playbook,
-  dependency-free so it is unit-tested in CI), `tools.js`
+  dependency-free so it is unit-tested in CI), `forum.js` (reads the volunteer forum), `tools.js`
   (direct-access tools + guards + audit), `auth.js` (Support/Admin verification),
   `sessions.js` (saved sessions: found, and pruned after a day), `Dockerfile` / `entrypoint.sh`.
 - **Frontend**: `iznik-nuxt3/modtools/components/ModSupportAIAssistant.vue`,

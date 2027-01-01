@@ -49,27 +49,35 @@ const ModHelpRelatedTest = {
         </p>
         <div class="email-preview" style="font-style: italic; padding-left: 1rem">
           <p class="email-para-1">
-            We think you might have two separate accounts on Freegle, perhaps by
-            mistake?
+            We think you may be using two different accounts on Freegle, perhaps
+        by mistake.
           </p>
           <p class="email-para-2">
             Name1 (email1)<br />
             Name2 (email2)
           </p>
           <p class="email-para-3">
-            If these are both you, then you might miss replies or see other
-            confusing things. Shall we combine them for you? If you don't recognise
-            one of them, just ignore this email.
+            If both are yours, you can combine them into one account with the
+        button below. Whoever uses either account will be able to use the
+        combined one. If you would rather keep separate accounts, you can
+        ignore this email. We will not join them without telling you first.
           </p>
           <button class="preview-button" disabled>
-            Click here to let us know
+            Combine my accounts
           </button>
         </div>
         <p class="privacy-info">The email addresses are masked out a bit for privacy.</p>
         <p class="merge-info">
-          This takes them to a page where they can merge the accounts and decide
-          which email address they prefer to use, or leave the two accounts
-          separate.
+          This takes them to a page where they can choose which account to keep,
+      or keep the two accounts separate. Nothing is combined straight away.
+      When one account says yes, we email the other one. If it says yes too,
+      we combine them at once. If nobody says no within a week, we combine
+      them then. A no from either account is final.
+        </p>
+        <p>
+          If one account says yes but we can't email the other, the pair comes back
+          here and we email whoever asked. Then it's for you to decide: combine
+          them only if you're sure they are the same person.
         </p>
       </div>
       <button
@@ -215,7 +223,7 @@ describe('ModHelpRelated', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
-        'We think you might have two separate accounts on Freegle, perhaps by mistake?'
+        'We think you may be using two different accounts on Freegle, perhaps by mistake.'
       )
     })
 
@@ -230,21 +238,23 @@ describe('ModHelpRelated', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
-        'If these are both you, then you might miss replies or see other confusing things'
+        'Whoever uses either account will be able to use the combined one'
       )
     })
 
     it('shows merge offer', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('Shall we combine them for you?')
+      expect(wrapper.text()).toContain(
+        'If both are yours, you can combine them into one account'
+      )
     })
 
     it('shows ignore instruction', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
-        "If you don't recognise one of them, just ignore this email"
+        'We will not join them without telling you first'
       )
     })
 
@@ -254,7 +264,7 @@ describe('ModHelpRelated', () => {
       const button = wrapper.find('.preview-button')
       expect(button.exists()).toBe(true)
       expect(button.attributes('disabled')).toBeDefined()
-      expect(button.text()).toContain('Click here to let us know')
+      expect(button.text()).toContain('Combine my accounts')
     })
   })
 
@@ -273,7 +283,7 @@ describe('ModHelpRelated', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
-        'This takes them to a page where they can merge the accounts'
+        'This takes them to a page where they can choose which account to keep'
       )
     })
 
@@ -281,14 +291,15 @@ describe('ModHelpRelated', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
       expect(wrapper.text()).toContain(
-        'decide which email address they prefer to use'
+        'If nobody says no within a week, we combine them then'
       )
     })
 
     it('mentions keeping accounts separate option', () => {
       mockShowHelp.value = true
       const wrapper = mountComponent()
-      expect(wrapper.text()).toContain('or leave the two accounts separate')
+      expect(wrapper.text()).toContain('A no from either account is final')
+      expect(wrapper.text()).toContain('we email whoever asked')
     })
   })
 })

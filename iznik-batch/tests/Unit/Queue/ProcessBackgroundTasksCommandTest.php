@@ -702,6 +702,77 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         );
     }
 
+    public function test_forgot_password_task_without_a_link_gets_one_made_when_sent(): void
+    {
+        Mail::fake();
+        config(['freegle.sites.user' => 'https://www.example.org']);
+        $user = $this->createTestUser();
+        $key = app(\App\Services\LoginLinkService::class)->getOrCreateKey($user->id);
+
+        DB::table('background_tasks')->insert([
+            'task_type' => 'email_forgot_password',
+            'data' => json_encode(['user_id' => $user->id, 'email' => 'forgetful@example.com']),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+        $this->artisan('mail:spool:process')->assertSuccessful();
+
+        Mail::assertSent(ForgotPasswordMail::class, fn (ForgotPasswordMail $mail) => $mail->email === 'forgetful@example.com'
+            && $mail->resetUrl === "https://www.example.org/settings?u={$user->id}&k={$key}&src=forgotpass");
+        $this->assertNotNull(DB::table('background_tasks')->first()->processed_at);
+    }
+
+    public function test_unsubscribe_task_without_a_link_gets_one_made_when_sent(): void
+    {
+        Mail::fake();
+        config(['freegle.sites.user' => 'https://www.example.org']);
+        $user = $this->createTestUser();
+
+        DB::table('background_tasks')->insert([
+            'task_type' => 'email_unsubscribe',
+            'data' => json_encode(['user_id' => $user->id, 'email' => 'leaving@example.com']),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+        $this->artisan('mail:spool:process')->assertSuccessful();
+
+        $key = DB::table('users_logins')->where('userid', $user->id)->where('type', 'Link')->value('credentials');
+        $this->assertNotEmpty($key);
+        Mail::assertSent(UnsubscribeConfirmMail::class, fn (UnsubscribeConfirmMail $mail) => $mail->email === 'leaving@example.com'
+            && $mail->unsubUrl === "https://www.example.org/unsubscribe/{$user->id}?u={$user->id}&k={$key}&confirm=1");
+    }
+
+    public function test_a_queued_login_link_is_removed_once_the_task_is_done_or_has_failed_for_good(): void
+    {
+        Mail::fake();
+        DB::table('background_tasks')->insert([
+            ['task_type' => 'email_unsubscribe', 'attempts' => 0, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 22222, 'email' => 'leaving@example.com',
+                'unsub_url' => 'https://www.ilovefreegle.org/unsubscribe/22222?u=22222&k=def456&confirm=1'])],
+            // No email, so this one fails; on its last attempt it fails for good.
+            ['task_type' => 'email_forgot_password', 'attempts' => 2, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 11111, 'reset_url' => 'https://www.ilovefreegle.org/settings?u=11111&k=abc123&src=forgotpass'])],
+            // Fails, but will be tried again, so it keeps what it needs.
+            ['task_type' => 'email_forgot_password', 'attempts' => 0, 'created_at' => now(), 'data' => json_encode([
+                'user_id' => 11112, 'reset_url' => 'https://www.ilovefreegle.org/settings?u=11112&k=ghi789&src=forgotpass'])],
+        ]);
+
+        $this->mock(PushNotificationService::class);
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+
+        $tasks = DB::table('background_tasks')->orderBy('id')->get();
+        $this->assertNotNull($tasks[0]->processed_at);
+        $this->assertEquals(['user_id' => 22222, 'email' => 'leaving@example.com'], json_decode($tasks[0]->data, true));
+        $this->assertNotNull($tasks[1]->failed_at);
+        $this->assertSame(['user_id' => 11111], json_decode($tasks[1]->data, true));
+        $this->assertNull($tasks[2]->failed_at);
+        $this->assertStringContainsString('ghi789', $tasks[2]->data);
+    }
+
     public function test_processes_email_unsubscribe_task(): void
     {
         Mail::fake();
@@ -1240,6 +1311,9 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertEquals($poster->id, $completedMsg->userid);
         $this->assertEquals($msgId, $completedMsg->refmsgid);
         $this->assertEquals('Sorry, this has now been taken.', $completedMsg->message);
+        // The poster's words go through the same checks as any other chat message.
+        $this->assertEquals(1, $completedMsg->processingrequired);
+        $this->assertEquals(0, $completedMsg->processingsuccessful);
 
         $task = DB::table('background_tasks')->first();
         $this->assertNotNull($task->processed_at);
@@ -2455,6 +2529,284 @@ class ProcessBackgroundTasksCommandTest extends TestCase
         $this->assertNotNull($task->processed_at);
     }
 
+    private function runMergeTask(string $type, array $data): void
+    {
+        DB::table('background_tasks')->insert([
+            'task_type' => $type,
+            'data' => json_encode($data),
+            'created_at' => now(),
+        ]);
+
+        $this->mock(PushNotificationService::class);
+
+        $this->artisan('queue:background-tasks', [
+            '--max-iterations' => 1,
+            '--sleep' => 0,
+        ])->assertSuccessful();
+
+        $this->artisan('mail:spool:process')->assertSuccessful();
+    }
+
+    public function test_email_merge_check_asks_only_the_other_account(): void
+    {
+        Mail::fake();
+
+        $asker = $this->createTestUser(['fullname' => 'Asker']);
+        $this->createTestUserEmail($asker, ['preferred' => 1]);
+        $other = $this->createTestUser(['fullname' => 'Other']);
+        $this->createTestUserEmail($other, ['preferred' => 1]);
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'secret' => 'testsecretcheck',
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+
+        $this->runMergeTask('email_merge_check', ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id]);
+
+        Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, 1);
+        Mail::assertSent(\App\Mail\Session\MergeCheckMail::class, fn ($mail) => $mail->recipientUserId === $other->id
+            && $mail->askerKnown
+            && str_contains($mail->mergeUrl, 'uid=' . \App\Services\Merge\MergeOfferKeys::key('testsecretcheck', $mergeId, (string) $other->id))
+            && $mail->mergeOn === app(\App\Services\Merge\MergeOfferMailer::class)->mergeOn((string) DB::table('merges')->where('id', $mergeId)->value('asked')));
+    }
+
+    // The other account's week starts when we ask it, so a failed email leaves the offer waiting.
+    public function test_the_week_does_not_start_until_the_check_email_is_sent(): void
+    {
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+        $handle = function ($spooler) use ($mergeId, $other, $asker) {
+            $method = new \ReflectionMethod(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class, 'handleEmailMergeCheck');
+            $method->invoke(
+                app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class),
+                ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id],
+                $spooler
+            );
+        };
+        $asked = fn () => DB::table('merges')->where('id', $mergeId)->value('asked');
+
+        $broken = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+        $broken->shouldReceive('spool')->andThrow(new \RuntimeException('disk full'));
+        try {
+            $handle($broken);
+            $this->fail('the failure should reach the queue, which tries again');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('disk full', $e->getMessage());
+        }
+        $this->assertNull($asked());
+
+        $working = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+        $working->shouldReceive('spool')->once()->andReturn('id');
+        $handle($working);
+        $this->assertNotNull($asked());
+
+        // Asked once is enough, however many tasks there are.
+        $handle($working);
+    }
+
+    /** An offer that one account said yes to, and the handler that asks the other one. */
+    private function offerToAskAbout(array $offererAttributes = ['systemrole' => User::SYSTEMROLE_MODERATOR]): array
+    {
+        $asker = $this->createTestUser(['fullname' => 'Sam Asker']);
+        $other = $this->createTestUser(['fullname' => 'Sam Other']);
+        $offerer = $this->createTestUser($offererAttributes);
+        $group = $this->createTestGroup();
+        $this->createMembership($offerer, $group, ['role' => Membership::ROLE_MODERATOR]);
+        $this->createMembership($asker, $group);
+        $this->createMembership($other, $group);
+        $id = DB::table('merges')->insertGetId([
+            'user1' => $other->id,
+            'user2' => $asker->id,
+            'offeredby' => $offerer->id,
+            'agreed' => now(),
+            'agreedby' => $asker->id,
+            'keepuser' => $asker->id,
+        ]);
+        $ask = function (array $to, int $askerId) use ($id): array {
+            $sent = [];
+            $spooler = \Mockery::mock(\App\Services\EmailSpoolerService::class);
+            $spooler->shouldReceive('spool')->andReturnUsing(function ($mail, $address) use (&$sent) {
+                $sent[] = [class_basename($mail), $address];
+
+                return 'id';
+            });
+            $command = app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class);
+            (new \ReflectionMethod($command, 'handleEmailMergeCheck'))
+                ->invoke($command, ['merge_id' => $id, 'to' => $to, 'asker' => $askerId], $spooler);
+
+            return $sent;
+        };
+
+        return [$id, $asker, $other, $offerer, $ask];
+    }
+
+    public static function accountsWeCannotEmail(): array
+    {
+        return [
+            'its address bounces' => [fn (User $u) => DB::table('users')->where('id', $u->id)->update(['bouncing' => 1])],
+            'it has no address' => [fn (User $u) => DB::table('users_emails')->where('userid', $u->id)->delete()],
+            'it has only an address of ours' => [fn (User $u) => DB::table('users_emails')->where('userid', $u->id)->update(['email' => "sam-{$u->id}@users.ilovefreegle.org"])],
+        ];
+    }
+
+    // Nobody can say no, so nobody is asked and the offer does not go ahead: a volunteer decides.
+    #[\PHPUnit\Framework\Attributes\DataProvider('accountsWeCannotEmail')]
+    public function test_an_offer_goes_to_a_volunteer_when_the_other_account_cannot_be_emailed(\Closure $make): void
+    {
+        [$id, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        $make($other);
+        // The pair was taken off the Related Members list when the volunteer asked.
+        DB::table('users_related')->insert(['user1' => min($asker->id, $other->id), 'user2' => max($asker->id, $other->id), 'notified' => 1, 'reason' => 'why']);
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id], $asker->id));
+
+        $offer = DB::table('merges')->where('id', $id)->first();
+        $this->assertNull($offer->asked, 'the week never starts');
+        $this->assertNotNull($offer->referred);
+        $pair = DB::table('users_related')->where('user1', min($asker->id, $other->id))->where('user2', max($asker->id, $other->id))->first();
+        $this->assertSame(0, (int) $pair->notified, 'back on the list');
+        $this->assertSame('why', $pair->reason);
+
+        $this->assertSame([], $ask([$other->id], $asker->id), 'the volunteer is told once');
+    }
+
+    // An old link does not say who said yes, so both are asked. If one can't be, neither is told that the
+    // accounts will be combined on a day, because they may not be.
+    public function test_when_it_is_not_known_who_said_yes_one_unreachable_account_is_enough(): void
+    {
+        [$id, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        DB::table('merges')->where('id', $id)->update(['agreedby' => null]);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id, $asker->id], 0));
+        $this->assertNotNull(DB::table('merges')->where('id', $id)->value('referred'));
+        $this->assertSame(1, DB::table('users_related')->where('user1', min($asker->id, $other->id))
+            ->where('user2', max($asker->id, $other->id))->where('notified', 0)->count(), 'listed though it was not before');
+    }
+
+    // The API closes an offer whose account has been deleted, so a volunteer is not troubled with it.
+    public function test_a_deleted_account_is_left_to_the_api(): void
+    {
+        [$id, $asker, $other, , $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['deleted' => now()]);
+
+        $this->assertSame([], $ask([$other->id], $asker->id));
+        $offer = DB::table('merges')->where('id', $id)->first();
+        $this->assertNotNull($offer->asked);
+        $this->assertNull($offer->referred);
+    }
+
+    public static function volunteersWeCannotAsk(): array
+    {
+        return [
+            'has left' => [['systemrole' => User::SYSTEMROLE_MODERATOR, 'deleted' => '2026-01-01 00:00:00']],
+            'is no longer a volunteer' => [['systemrole' => User::SYSTEMROLE_USER]],
+            'has an address that bounces' => [['systemrole' => User::SYSTEMROLE_MODERATOR, 'bouncing' => 1]],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('volunteersWeCannotAsk')]
+    public function test_support_is_asked_when_the_volunteer_who_made_the_offer_cannot_be(array $offerer): void
+    {
+        [, $asker, $other, , $ask] = $this->offerToAskAbout($offerer);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
+    // They would be sent to a card that they can't see, because they may no longer merge these two.
+    public function test_support_is_asked_when_the_volunteer_no_longer_runs_both_accounts_communities(): void
+    {
+        [, $asker, $other, $offerer, $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        $elsewhere = $this->createTestGroup();
+        $this->createMembership($offerer, $elsewhere, ['role' => Membership::ROLE_MODERATOR]);
+        DB::table('memberships')->where('userid', $other->id)->update(['groupid' => $elsewhere->id]);
+        DB::table('memberships')->where('userid', $offerer->id)->where('groupid', $elsewhere->id)->update(['role' => Membership::ROLE_MEMBER]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
+    // A moderator may not merge an account that has more access than they do.
+    public function test_support_is_asked_when_an_account_outranks_the_volunteer(): void
+    {
+        [, $asker, $other, , $ask] = $this->offerToAskAbout();
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        DB::table('users')->where('id', $asker->id)->update(['systemrole' => User::SYSTEMROLE_SUPPORT]);
+
+        $this->assertSame([['MergeReferMail', config('freegle.mail.support_addr')]], $ask([$other->id], $asker->id));
+    }
+
+    public function test_a_volunteer_with_support_access_is_asked_whatever_they_moderate(): void
+    {
+        [, $asker, $other, $offerer, $ask] = $this->offerToAskAbout(['systemrole' => User::SYSTEMROLE_SUPPORT]);
+        DB::table('users')->where('id', $other->id)->update(['bouncing' => 1]);
+        DB::table('memberships')->where('userid', $offerer->id)->delete();
+
+        $this->assertSame([['MergeReferMail', $offerer->email_preferred]], $ask([$other->id], $asker->id));
+    }
+
+    // The yes and this task are written together, so an offer with no yes means something is wrong.
+    public function test_a_check_for_an_offer_with_no_yes_is_an_error(): void
+    {
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId(['user1' => $asker->id, 'user2' => $other->id, 'offeredby' => $asker->id]);
+        $method = new \ReflectionMethod(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class, 'handleEmailMergeCheck');
+
+        $this->expectException(\RuntimeException::class);
+        $method->invoke(
+            app(\App\Console\Commands\Queue\ProcessBackgroundTasksCommand::class),
+            ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id],
+            \Mockery::mock(\App\Services\EmailSpoolerService::class)
+        );
+    }
+
+    public function test_email_merge_check_is_not_sent_once_the_offer_was_turned_down(): void
+    {
+        Mail::fake();
+
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $mergeId = DB::table('merges')->insertGetId([
+            'user1' => $asker->id,
+            'user2' => $other->id,
+            'offeredby' => $asker->id,
+            'uid' => 'testuidcheck2',
+            'agreed' => now(),
+            'rejected' => now(),
+        ]);
+
+        $this->runMergeTask('email_merge_check', ['merge_id' => $mergeId, 'to' => [$other->id], 'asker' => $asker->id]);
+
+        Mail::assertNotSent(\App\Mail\Session\MergeCheckMail::class);
+    }
+
+    public function test_email_merge_done_tells_the_kept_and_the_old_address(): void
+    {
+        Mail::fake();
+
+        $kept = $this->createTestUser(['fullname' => 'Kept']);
+        $this->createTestUserEmail($kept, ['preferred' => 1]);
+
+        $this->runMergeTask('email_merge_done', ['merge_id' => 1, 'kept' => $kept->id, 'discarded_email' => 'gone-account@example.com']);
+
+        Mail::assertSent(\App\Mail\Session\MergeDoneMail::class, 2);
+        Mail::assertSent(\App\Mail\Session\MergeDoneMail::class, fn ($mail) => $mail->recipientEmail === 'gone-account@example.com');
+    }
+
     public function test_bcc_specific_sends_extra_email_for_message_reject(): void
     {
         Mail::fake();
@@ -2877,6 +3229,51 @@ class ProcessBackgroundTasksCommandTest extends TestCase
 
         $task = DB::table('background_tasks')->where('task_type', 'freebie_alerts_add')->first();
         $this->assertNotNull($task->processed_at);
+    }
+
+    public function test_freebie_alerts_add_sends_the_point_the_site_shows(): void
+    {
+        config(['freegle.location_blur_key' => 'a key for the tests']);
+        $poster = $this->createTestUser();
+        $group = $this->createTestGroup();
+
+        $msgId = DB::table('messages')->insertGetId([
+            'fromuser' => $poster->id,
+            'subject' => 'OFFER: Test chair',
+            'textbody' => 'Free chair',
+            'type' => 'Offer',
+            'lat' => 52.5,
+            'lng' => -1.8,
+            'date' => now(),
+        ]);
+        DB::table('messages_groups')->insert([
+            'msgid' => $msgId,
+            'groupid' => $group->id,
+            'collection' => 'Approved',
+            'arrival' => now(),
+        ]);
+        DB::table('background_tasks')->insert([
+            'task_type' => 'freebie_alerts_add',
+            'data' => json_encode(['msgid' => $msgId]),
+            'created_at' => now(),
+        ]);
+
+        config(['freegle.freebie_alerts.api_key' => 'test-key-123']);
+        config(['freegle.freebie_alerts.api_url' => 'https://api.freebiealerts.app']);
+        \Illuminate\Support\Facades\Http::fake([
+            'api.freebiealerts.app/freegle/post/create' => \Illuminate\Support\Facades\Http::response(['success' => true], 200),
+        ]);
+        $this->mock(PushNotificationService::class);
+
+        $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+
+        // Rounded as the API rounds the point it shows.
+        [$lat, $lng] = array_map(fn ($v) => round($v, 3), \App\Support\LocationBlur::point($poster->id, 52.5, -1.8));
+        $this->assertNotEquals([52.5, -1.8], [$lat, $lng]);
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) use ($lat, $lng) {
+            return str_contains($request->url(), '/freegle/post/create')
+                && (float) $request['latitude'] === $lat && (float) $request['longitude'] === $lng;
+        });
     }
 
     public function test_freebie_alerts_add_skips_wanted_messages(): void

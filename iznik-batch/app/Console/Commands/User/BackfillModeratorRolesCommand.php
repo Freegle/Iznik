@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\User;
 
+use App\Console\Concerns\OnCronJobsTab;
 use App\Services\UserManagementService;
 use App\Traits\GracefulShutdown;
 use App\Traits\LogsBatchJob;
@@ -10,16 +11,22 @@ use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Attribute\AsCommand;
 
 /**
- * One-off backfill: demote users whose users.systemrole is 'Moderator' but who
- * hold no Owner/Moderator group membership back to 'User'. Mirrors V1
- * User::updateSystemRole, which the Go membership-removal rewrite had dropped.
- * The ongoing fix now lives in the Go API (user.SyncSystemRole on leave/ban);
- * this command clears the ~800 rows that accumulated while it was missing.
+ * Demotes users whose users.systemrole is 'Moderator' but who hold no
+ * Owner/Moderator group membership back to 'User'. Mirrors V1
+ * User::updateSystemRole. The Go API does this whenever a membership goes
+ * (user.SyncSystemRole); this runs daily to catch a role left behind by any
+ * other path. Support and Admin are never touched.
  */
 #[AsCommand(name: 'users:backfill-moderator-roles')]
 class BackfillModeratorRolesCommand extends Command
 {
-    use GracefulShutdown, LogsBatchJob;
+    use GracefulShutdown, LogsBatchJob, OnCronJobsTab;
+
+    const CRON_TAB_NAME = 'Moderator Roles';
+
+    const CRON_TAB_CATEGORY = 'User Management';
+
+    const CRON_TAB_DESCRIPTION = 'Takes ModTools away from people who no longer moderate any community. Support and Admin are left alone.';
 
     protected $signature = 'users:backfill-moderator-roles
                             {--dry-run : Show how many would change without updating}';

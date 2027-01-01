@@ -2,13 +2,14 @@ import BaseAPI from '@/api/BaseAPI'
 import { BROWSE_DISTANCE_UNLIMITED } from '~/constants'
 
 import { notAHeldConflict } from '~/api/heldConflict'
+import { notALockdownConflict } from '~/api/lockdownConflict'
 import { notOutcomeAlreadyRecorded } from '~/api/outcomeConflict'
 
 // A ChitChat moderator posting on a member's behalf names the member here. The
 // server checks the caller is a ChitChat moderator and derives that member's
 // location and community itself, so this only says WHO the post is for.
 function onBehalfOfQuery(userid) {
-  return userid ? '?onbehalfof=' + encodeURIComponent(userid) : ''
+  return userid ? { query: { onbehalfof: userid } } : {}
 }
 
 // Approve, Reject and Delete can act on several of a moderator's communities at once. The
@@ -70,6 +71,11 @@ export default class MessageAPI extends BaseAPI {
   }
 
   search(params) {
+    // A path segment of . or .. cannot be sent, and such a search could match nothing anyway.
+    if (/^\.{1,2}$/.test(params.search)) {
+      return Promise.resolve([])
+    }
+
     return this.$getv2(
       '/message/search/' + encodeURIComponent(params.search),
       params
@@ -105,7 +111,7 @@ export default class MessageAPI extends BaseAPI {
   }
 
   save(event) {
-    return this.$patchv2('/message', event)
+    return this.$patchv2('/message', event, notALockdownConflict)
   }
 
   joinAndPost(id, email, options = {}, logError = true) {
@@ -127,9 +133,10 @@ export default class MessageAPI extends BaseAPI {
       options.logError !== undefined ? options.logError : logError
 
     return this.$postv2(
-      '/message' + onBehalfOfQuery(options.onbehalfof),
+      '/message',
       params,
-      logErrorFn
+      logErrorFn,
+      onBehalfOfQuery(options.onbehalfof)
     )
   }
 
@@ -138,7 +145,7 @@ export default class MessageAPI extends BaseAPI {
     // checks the caller is a ChitChat moderator. Keep it out of the body so it
     // can't be mistaken for a message field.
     const { onbehalfof, ...body } = data
-    return this.$putv2('/message' + onBehalfOfQuery(onbehalfof), body)
+    return this.$putv2('/message', body, true, onBehalfOfQuery(onbehalfof))
   }
 
   // Single-call compose: create + attach (inline) + join + post in one request.

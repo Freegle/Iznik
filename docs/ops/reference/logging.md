@@ -44,7 +44,7 @@ will have.
 |---|---|---|
 | `api` | apiv2 | One line per request: endpoint, method, status, duration, `user_id`, `session_id` |
 | `api_headers` | apiv2 | Request/response headers for the same request, split out because they are bulky |
-| `client` | Browser, relayed via `POST /clientlog` | Browser-side events and errors. **Carries `session_id` but no `user_id`** |
+| `client` | Browser, relayed via `POST /clientlog` | Browser-side events and errors, with `session_id` and the member from the session token (see below) |
 | `logs_table` | nothing, currently | Was meant to mirror the MySQL `logs` table. `misc.LokiClient.LogFromLogsTable` exists but **has no caller**, so this source is empty - read the `logs` table itself (see below) |
 | `email` | Laravel | Outbound mail: recipient, type, spool outcome |
 | `incoming_mail` | Laravel | Inbound mail routing decisions |
@@ -56,6 +56,24 @@ will have.
 | `search`, `vector_search` | apiv2 | Search and recommendation serving |
 | `job_gate` | apiv2 | One line per `GET /job/:id`: whether the email job page may open the advert at once, and what that was worked out from (country, network, browser time zone, the `jobs_email_gate` switch). It has no user and no address; see [ads](../../developers/reference/ads.md) |
 
+### What is kept out
+
+Login keys and other secrets our links carry are taken out before a line is written.
+`misc.RedactSecrets` (`iznik-server-go/misc/redact.go`) replaces them with `[redacted]` in a
+plain address, after `&amp;` or `\u0026`, and percent-encoded inside another address: the
+query values `k`, `jwt`, `token`, `persistent`, `sso`, `sig`, `uid`, `partner`, `key`,
+`edittoken`, `proof`, `secret`, `password` and `newpassword`, the key in
+`/settings/confirmmail/`, `/clearance/update/` and `/bulkoffer/update/`, and the key in an
+`unsubscribe-ID-KEY-TYPE@` address. The user id, `src`, `utm_*` and the rest are kept, because
+the reports use them.
+
+`LokiClient.log` runs it on every line apiv2 writes: browser entries, request and response
+bodies, query parameters and response headers, `Location` included. A tracked link's `url`
+parameter is base64, so it is decoded and logged as the cleaned address. Body and query
+fields whose names are in `sensitiveFields` (exact names) are dropped whole. Strings are
+cleaned before they are cut to length. The browser also leaves the secrets out of what it
+sends (`composables/useClientLog.js`, `plugins/sentry.client.ts`).
+
 ### Which lines identify a user
 
 This matters more than it looks: `user_id` is a **JSON field in the body**, not a label, and
@@ -63,9 +81,15 @@ not every source has one.
 
 - `api`, `api_headers`, `email`, `incoming_mail`, `chat_reply`, `vector_search` - `user_id` in
   the JSON body (0 means anonymous).
-- `client` - **`session_id` only**. To get a member's browser activity you have to harvest
-  their session ids from `api` lines first and query by those.
+- `client` - `user_id` from the session token sent with the batch. A line from an old app version,
+  which sends no token, has the `user_id` the entry gave and `user_id_claimed: true`.
 - `batch`, `batch_event` - system level, no user.
+
+Laravel does not log a member's login key. The mail-back unsubscribe address
+(`unsubscribe-<id>-<key>-<type>@...`) and the `k=` of a login link show `[redacted]` in place of the
+key, both in the Loki files (`LokiService`) and in the Laravel logs (the `RedactLoginKeys` tap on each
+channel in `config/logging.php`). The user id and the rest of the address are kept. The raw mail
+archive is not changed.
 
 `iznik-server-go/userdump/loki.go` implements the three-pass version of this (by `user_id`,
 then full-text by email address, then by harvested `session_id`) for subject access requests.
@@ -252,20 +276,40 @@ everywhere else.
 
 ### The ModTools API
 
-Moderators do not query Loki directly. `iznik-server-go/systemlogs/systemlogs.go` wraps it:
+Only Support and Admin read the logs in Loki, through `iznik-server-go/systemlogs/systemlogs.go`:
 
 | Route | Returns |
 |---|---|
-| `GET /api/modtools/systemlogs` | Log entries, filtered and permission-checked |
-| `GET /api/modtools/systemlogs/counts` | Counts by source, for the filter UI |
+| `GET /api/modtools/systemlogs` | Log entries, filtered |
+| `GET /api/modtools/systemlogs/counts` | Counts by subtype, for the filter UI |
 
-Both sit behind `RequireModeratorMiddleware`, and the handler additionally checks that the
-moderator may see the specific user or group asked about - a moderator can only see logs for
-users in their own groups. `buildLogQLQuery` assembles the LogQL, putting `source`, `type`,
-`subtype` and `level` in the label selector and everything else after `| json`.
+Both sit behind `config.RequireSupportOrAdminMiddleware`. A moderator gets 403. Volunteers read
+their members' and communities' logs through `GET /api/modtools/logs`, which reads the MySQL
+`logs` table, not Loki. The only screens that call the system logs today are the incoming mail
+and bounce panels on the SysAdmin page.
+
+`buildLogQLQuery` assembles the LogQL, putting `source`, `type`, `subtype` and `level` in the
+label selector and everything else after `| json`. What a caller sends is checked first:
+sources, types, subtypes and levels must match `^[A-Za-z0-9_-]+$`, and `userid`, `groupid` and
+`msgid` must be whole numbers, or the answer is 400. Free text (email, IP, trace, session,
+search) goes in as a quoted LogQL string.
 
 `POST /api/clientlog` is the ingestion side of `source="client"`: the browser posts batches of
 events, and apiv2 relays them with `source=client` plus an `event_type` label.
+
+- **Labels come from fixed lists** (`iznik-server-go/clientlog/labels.go`), because each pair of labels is
+  a Loki stream and Loki refuses new streams past its limit, from every source. `level` is `debug`,
+  `info`, `warn` or `error` (anything else is `info`). `event_type` is one of the types the website and
+  app send, `log` when none was sent, and `other` for anything else. The line itself keeps what the
+  client sent. A new event type needs adding to that list, or it is labelled `other`.
+- **The member** comes from the session token the website sends with the batch. Old app versions send
+  none; a line whose `user_id` came only from the entry keeps it, so it can still be found by member,
+  and carries `user_id_claimed: true`.
+- **Size.** An entry over 8 KB is shortened, its longest fields first; `api_request` lines keep the cap
+  every line has. Each address may send 600 entries a minute (`CLIENTLOG_RATE_PER_MIN`), ten times that
+  in flow events, and 8 MB a minute in all. An IPv6 address is counted by its /64. When the table of
+  addresses is full, any further address is counted in one shared window. Entries over a limit are
+  dropped, and one `clientlog_ratelimit` line says so.
 
 ### Component-level interaction and impression events
 
@@ -621,31 +665,12 @@ The live label set, as reported by `GET /loki/api/v1/labels`:
 <details>
 <summary><strong>Log Viewer (ModTools)</strong></summary>
 
-### User Roles & Perspectives
+### Who reads what
 
-| Perspective | Who Can Access | What They See |
-|-------------|----------------|---------------|
-| **User** | All moderators | Logs for users in their groups |
-| **Group** | All moderators | Logs for groups they moderate |
-| **System** | Support/Admin only | API requests, errors, system events |
-
-### API Endpoint
-
-`GET /api/lokilogs`
-
-**Parameters:**
-- `perspective` - user | group | system
-- `userid` - User ID (for user perspective)
-- `groupid` - Group ID (for group perspective)
-- `types[]` - Filter by log types
-- `start`, `end` - Time range (ISO format)
-- `limit`, `context` - Pagination
-
-### Integration Points
-
-1. **Support Tools → Find User** - "Activity Logs" button shows user's Loki logs
-2. **Support Tools → System Logs** - Admin/Support can view API metrics and errors
-3. **Group Settings** - Moderators can view group activity logs
+| Screen | Who | Reads |
+|---|---|---|
+| Member and community logs | Moderators of that community, Support, Admin | `GET /api/modtools/logs` (the `logs` table) |
+| Incoming mail and bounces (SysAdmin page) | Admin; the route also lets Support in | `GET /api/modtools/systemlogs` (Loki) |
 
 ### Icons
 

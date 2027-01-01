@@ -15,7 +15,6 @@ import IsochroneAPI from '~/api/IsochroneAPI'
 import LogsAPI from '~/api/LogsAPI'
 import StatusAPI from '~/api/StatusAPI'
 import TownAPI from '~/api/TownAPI'
-import VisualiseAPI from '~/api/VisualiseAPI'
 import ModConfigsAPI from '~/api/ModConfigsAPI'
 import SystemLogsAPI from '~/api/SystemLogsAPI'
 import EmailTrackingAPI from '~/api/EmailTrackingAPI'
@@ -151,7 +150,29 @@ const TABLES = {
         'accept',
         [{ id: 1, uid: 'u', user1: 2, user2: 3, extra: 'dropped' }],
         '$postv2',
-        ['/merge', { id: 1, uid: 'u', user1: 2, user2: 3, action: 'Accept' }],
+        [
+          '/merge',
+          {
+            id: 1,
+            uid: 'u',
+            user1: 2,
+            user2: 3,
+            action: 'Accept',
+            waits: true,
+          },
+        ],
+      ],
+      [
+        'decide',
+        [1, true],
+        '$postv2',
+        ['/merge', { id: 1, action: 'Approve' }],
+      ],
+      [
+        'decide',
+        [1, false],
+        '$postv2',
+        ['/merge', { id: 1, action: 'Decline' }],
       ],
       [
         'reject',
@@ -304,10 +325,6 @@ const TABLES = {
         ['/town/near', { lat: 1, lng: 2, minutes: 30, polygon: 1 }],
       ],
     ],
-  ],
-  VisualiseAPI: [
-    VisualiseAPI,
-    [['fetch', [{ a: 1 }], '$getv2', ['/visualise', { a: 1 }]]],
   ],
   ModConfigsAPI: [
     ModConfigsAPI,

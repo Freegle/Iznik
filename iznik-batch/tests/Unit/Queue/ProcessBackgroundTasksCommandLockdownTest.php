@@ -53,6 +53,38 @@ class ProcessBackgroundTasksCommandLockdownTest extends TestCase
         parent::tearDown();
     }
 
+    // Members can still say yes to a merge offer in a lockdown. The other account's week to say no must not
+    // start until its email can go out.
+    public function test_a_merge_offers_week_does_not_start_while_its_email_is_held(): void
+    {
+        Mail::fake();
+        $asker = $this->createTestUser();
+        $other = $this->createTestUser();
+        $id = DB::table('merges')->insertGetId([
+            'user1' => $asker->id, 'user2' => $other->id, 'offeredby' => $asker->id,
+            'agreed' => DB::raw('NOW() - INTERVAL 2 DAY'), 'agreedby' => $asker->id, 'keepuser' => $asker->id,
+        ]);
+        DB::table('background_tasks')->insert([
+            'task_type' => 'email_merge_check',
+            'data' => json_encode(['merge_id' => $id, 'to' => [$other->id], 'asker' => $asker->id]),
+            'created_at' => DB::raw('NOW() - INTERVAL 2 DAY'),
+        ]);
+        $this->mock(PushNotificationService::class);
+        $run = fn () => $this->artisan('queue:background-tasks', ['--max-iterations' => 1, '--sleep' => 0])->assertSuccessful();
+        $asked = fn () => DB::table('merges')->where('id', $id)->value('asked');
+
+        $this->lockdown->press(null, 'test lockdown');
+        $run();
+        $this->artisan('merges:complete-agreed')->expectsOutputToContain('merged: 0')->assertSuccessful();
+        $this->assertNull($asked());
+        $this->assertSame(1, DB::table('background_tasks')->where('task_type', 'email_merge_check')->count(), 'not asked for twice while it waits');
+
+        $this->lockdown->close(null, null);
+        LockdownService::flushCache();
+        $run();
+        $this->assertNotNull($asked());
+    }
+
     public function test_non_allowlisted_email_task_is_stepped_over_while_email_held(): void
     {
         Mail::fake();

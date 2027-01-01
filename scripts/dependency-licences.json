@@ -76,6 +76,10 @@
       "licence": "MIT",
       "reason": "Declares no licence in package.json; its LICENSE file is MIT."
     },
+    "npm:slick": {
+      "licence": "MIT",
+      "reason": "Its package.json says \"MIT (http://mootools.net/license.txt)\", which is not an SPDX name. Pulled in by mjml in the AI Support Helper."
+    },
     "composer:simple-as-fuck/laravel-lock": {
       "licence": "Unlicense",
       "reason": "Declares no licence in composer.json; its GitHub repository is Unlicense."

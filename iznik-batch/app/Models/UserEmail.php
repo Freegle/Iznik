@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\EmailAddressText;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -51,6 +52,27 @@ class UserEmail extends Model implements Auditable
     protected $table = 'users_emails';
     protected $guarded = ['id'];
     public $timestamps = false;
+
+    /**
+     * The row for a mailbox: the address as written, or another way of writing it (User::canonMail's
+     * rules: a plus address, a TrashNothing group suffix, dots in a Gmail name) at the same domain.
+     *
+     * The database alone is too loose to say whose mailbox it is. It ignores accents when it compares, and
+     * canon has no dots in the domain, so both can find somebody at a different address.
+     */
+    public static function forMailbox(string $email): ?self
+    {
+        $row = static::where('email', $email)->first();
+        if ($row !== null && EmailAddressText::same($row->email, $email)) {
+            return $row;
+        }
+
+        $canon = User::canonMail($email);
+
+        return static::where('canon', $canon)->whereNotNull('userid')->orderBy('id')->limit(50)->get()
+            ->first(fn (self $other) => EmailAddressText::sameDomain($other->email, $email)
+                && EmailAddressText::same(User::canonMail($other->email), $canon));
+    }
 
     /**
      * Keep canon and backwards derived from the address.

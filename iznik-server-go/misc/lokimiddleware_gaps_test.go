@@ -158,52 +158,6 @@ func TestNewLokiMiddleware_GetRequest_NoBodyCaptured(t *testing.T) {
 	assert.False(t, present)
 }
 
-func TestNewLokiMiddleware_EmptyUserRole_HeaderNotSet(t *testing.T) {
-	// GetUserRole returning a non-nil pointer to an empty string must NOT set
-	// X-User-Role — distinct from GetUserRole being nil entirely.
-	dir := t.TempDir()
-	resetLokiSingleton()
-	t.Cleanup(resetLokiSingleton)
-	t.Setenv("LOKI_ENABLED", "true")
-	t.Setenv("LOKI_JSON_PATH", dir)
-	t.Cleanup(func() { GetLoki().Drain(); GetLoki().Close() })
-
-	empty := ""
-	app := fiber.New()
-	app.Use(NewLokiMiddleware(LokiMiddlewareConfig{
-		GetUserRole: func(c *fiber.Ctx) *string { return &empty },
-	}))
-	t.Cleanup(GetLoki().Flush)
-	app.Get("/role-empty", func(c *fiber.Ctx) error { return c.SendString("ok") })
-
-	req := httptest.NewRequest("GET", "/role-empty", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, "", resp.Header.Get("X-User-Role"))
-}
-
-func TestNewLokiMiddleware_NilUserRolePointer_HeaderNotSet(t *testing.T) {
-	// GetUserRole configured but returning nil must also not set the header.
-	dir := t.TempDir()
-	resetLokiSingleton()
-	t.Cleanup(resetLokiSingleton)
-	t.Setenv("LOKI_ENABLED", "true")
-	t.Setenv("LOKI_JSON_PATH", dir)
-	t.Cleanup(func() { GetLoki().Drain(); GetLoki().Close() })
-
-	app := fiber.New()
-	app.Use(NewLokiMiddleware(LokiMiddlewareConfig{
-		GetUserRole: func(c *fiber.Ctx) *string { return nil },
-	}))
-	t.Cleanup(GetLoki().Flush)
-	app.Get("/role-nil", func(c *fiber.Ctx) error { return c.SendString("ok") })
-
-	req := httptest.NewRequest("GET", "/role-nil", nil)
-	resp, err := app.Test(req)
-	require.NoError(t, err)
-	assert.Equal(t, "", resp.Header.Get("X-User-Role"))
-}
-
 func TestNewLokiMiddleware_ResponseBodyCaptured(t *testing.T) {
 	dir := t.TempDir()
 	app := newTraceHeaderApp(t, dir)

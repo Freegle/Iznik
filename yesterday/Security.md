@@ -148,16 +148,14 @@ yesterday-api:
 - Maintains security (session expires after 24 hours)
 - Works across multiple tabs/windows
 
-**IP Detection:**
-```javascript
-function getClientIP(req) {
-    return req.headers['x-forwarded-for']?.split(',')[0].trim() ||
-           req.headers['x-real-ip'] ||
-           req.connection.remoteAddress;
-}
-```
+**IP Detection:** `getClientIP` in `2fa-gateway/server.js` takes the last `X-Forwarded-For` entry, the one
+Traefik adds from the connection it received. Earlier entries come from the client and are ignored, so the
+whitelist, the internal Docker check and the login limit all use an address the client cannot choose.
 
-Traefik sets `X-Forwarded-For` header with real client IP.
+**Changes come only from our own pages.** Because we know a visitor by their IP address, a request that
+another website makes their browser send would look like theirs. The gateway refuses anything but a read
+when it comes from another website (`refuseOtherWebsites` in `2fa-gateway/server.js`). The API's port is
+left out, because it asks for its own login.
 
 ### 6. Read-Only Production Data Access
 
@@ -201,7 +199,6 @@ rules 2026-07-30; every rule below has source range `0.0.0.0/0` unless stated):
 | Port(s) | Rule | Authenticated? |
 |---|---|---|
 | 22 | `allow-yesterday-ssh` **and** GCP's `default-allow-ssh` | SSH keys only |
-| 8095 | `allow-yesterday-services` | **No** — public by design (image delivery) |
 | 8444-8448, 8181, 8193 | `allow-yesterday-services` | Yes, password + TOTP via the gateway |
 | 3389 | GCP's `default-allow-rdp` | Nothing listens; default rule, unused |
 | 3306 | `yesterday-mysql-bulk3`, source `185.53.57.149/32` only | MySQL credentials only |

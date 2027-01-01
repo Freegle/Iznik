@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-28
 owner: Freegle dev team
 covers:
   - iznik-batch/app/Console/Commands/Data/FetchAppVersionsCommand.php
@@ -7,6 +7,7 @@ covers:
   - iznik-nuxt3/capacitor.config.ts
   - iznik-nuxt3/fastlane/Fastfile
   - iznik-nuxt3/fastlane/apple_agreements.rb
+  - iznik-nuxt3/fastlane/altool_upload.rb
   - iznik-nuxt3/README-APP.md
   - iznik-nuxt3/android/app/build.gradle
   - iznik-nuxt3/tests/e2e/app
@@ -100,6 +101,19 @@ post as a clearance.
 - When Apple will not accept a version, the version page in App Store Connect often says
   nothing. The reason is in the error a review submission returns. In November 2026 it was a
   new age rating question (`socialMedia`) left unanswered.
+
+### Xcode version
+
+Every Mac job uses the Xcode version in `macos-executor` in the CircleCI orb. From April 2027 the App Store takes
+only apps built with the iOS 27 SDK.
+
+- Use a released Xcode. TestFlight takes a build made with a pre-release one, and App Review refuses it.
+- From Xcode 27.2, Apple's uploader logs an `ERROR` line after an upload that worked, and our version of fastlane
+  took that for a failure. `fastlane/altool_upload.rb` puts that right. Delete it once fastlane is 2.240.0 or later.
+- To go back to an older Xcode, for instance if App Review refuses a build, pin the last orb that had it in
+  `.circleci/continue-config.yml` (1.1.426 for Xcode 26.6) and merge that. The next production build uses it. A
+  refused version can stay in "Prepare for submission" in App Store Connect, and the weekly release then stops until
+  somebody clears it there.
 
 ### Apple agreements
 

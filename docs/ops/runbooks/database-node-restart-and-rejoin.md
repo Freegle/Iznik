@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-30
 owner: Freegle dev team
 ---
 
@@ -15,6 +15,40 @@ evict it and drop the cluster to non-primary. Keep the two matched when either c
 systemd runs, `/usr/bin/mysql-systemd`, does the position recovery and the state transfer
 for you. Almost every manual step beyond `systemctl stop` and `systemctl start` makes the
 rejoin slower, not faster.
+
+**Something is down now?**
+
+| What you see | Go to |
+|---|---|
+| MySQL is down on one data node | [A node that crashed or was killed](#a-node-that-crashed-or-was-killed) |
+| One data node is away and the other says `non-Primary` | [The node that is left is not Primary](#the-node-that-is-left-is-not-primary) |
+| MySQL is down on both data nodes, or stuck starting | [The whole cluster is down](#the-whole-cluster-is-down) |
+| Nothing is wrong, and you are about to stop a node | [Planned reboot](#planned-reboot-of-one-node), or [Cycling a data node](#cycling-a-data-node-and-both-in-turn) |
+
+Those three recovery sections were rehearsed on 30 December 2026 on a throwaway copy of the cluster: two data
+nodes and an arbitrator with the same Percona packages, systemd units and cluster settings. The first of them had been
+used for real that afternoon. To practise them, or to check them after a Percona upgrade or before changing this page, run
+[`ops/rehearse-db-cluster/rehearse.sh`](../../../ops/rehearse-db-cluster/rehearse.sh). It takes about 15 minutes on your
+own machine and cannot reach anything real.
+
+## What carries on while a data node is away
+
+**The read node** (the load balancer's backup) can go without members noticing, and nothing has to be
+moved by hand. The load balancer already sends members to the write node. The batch and the API both read from
+the write node when the read node does not answer; the batch says so in its log each time:
+"read-replica unavailable, falling back to write host". On 30 December 2026 the read node was away for
+15 minutes. No API request failed, and mail and chats carried on. Two things do depend on it: the AI support helper
+reads its database directly, so its lookups fail until it is back, and the nightly backup is taken from it at 04:00, so if it
+is away then there is no backup that night.
+
+**The write node** is different. Every API and the batch have one write host in their settings, and nothing
+moves writes to the other node by itself, so while it is down everything that writes fails. If it only
+needs starting again, start it: that takes a few minutes. If it needs a full copy, move the writes to the other
+node first (step 2 of [Cycling a data node](#cycling-a-data-node-and-both-in-turn)).
+
+Whichever node is away, the other one is now the only complete copy of the database, and it needs the arbitrator's vote to
+keep running. Restart nothing on it. If the arbitrator has to be restarted, do it cleanly (`systemctl restart garb`):
+the data node carries on through that, but not through a `kill -9` or a machine that stops answering.
 
 ## How a node rejoins
 
@@ -36,7 +70,8 @@ rejoin slower, not faster.
   written since the node's position, otherwise SST (a full copy with xtrabackup, streamed from
   a donor). IST takes seconds to minutes. SST takes 10 to 18 minutes for this database,
   desyncs the donor for the duration, and leaves the joiner refusing connections until it has
-  finished. Both are automatic; the donor decides.
+  finished. Both are automatic; the donor decides. The donor goes on serving meanwhile, and shows
+  `Donor/Desynced` in place of `Synced` until it has finished sending.
 - **The write-set cache** (`gcache.size`) is what makes IST possible. At the cluster's average
   write rate of about 150 KB/s, 2 GB covers about 3.5 hours; a bulk job can turn it over in
   minutes. A node that was down for longer than the cache covers gets an SST. Raising the
@@ -45,15 +80,16 @@ rejoin slower, not faster.
 ## What the wrapper refuses, and why
 
 `mysql-systemd` has two deliberate safety gates. Both produce a failed unit with a one-line
-message in `journalctl -u mysql`, and both are fixed by waiting or by starting the service
-by hand, not by touching files.
+message in `journalctl -u mysql`, and neither is fixed by touching files.
 
 - **Within 5 minutes of a reboot**, if `grastate.dat` is missing or holds `seqno: -1`, the
-  service will not start automatically: "Node has been rebooted, ... mysql service has not
+  service will not start: "Node has been rebooted, ... mysql service has not
   been started automatically" or "grastate.dat is missing after reboot". Percona's reason is
-  that a node which does not know its position must not be auto-started into a cluster that
-  may itself be recovering. After the 5 minutes, or on any manual `systemctl start mysql`
-  later, the same start proceeds and runs `--wsrep-recover`.
+  that a node which does not know its position must not be started into a cluster that
+  may itself be recovering. The message says "automatically", but a start by hand is refused as
+  well. Wait until the machine has been up for 5 minutes, then `systemctl start mysql`; that start
+  goes ahead and runs `--wsrep-recover`. A node that was stopped cleanly knows its position and is
+  not held up.
 - **While `mysql@bootstrap.service` is active**, `systemctl start mysql` is refused:
   "PXC is in bootstrap mode. To switch to normal operation, first stop the
   mysql@bootstrap.service then start the mysql service."
@@ -63,10 +99,10 @@ pid file empty or not readable" mean `mysqld` was killed rather than stopped, an
 found the pid file it left behind. The next start overwrites it.
 
 A half-finished SST is also handled by the wrapper. The joiner leaves a `sst_in_progress`
-marker in the data directory, and the next start clears the directory itself before the
-next transfer. There is no need to remove `/var/lib/mysql` by hand, and doing so has two
-costs: the wrapper then runs `mysqld --initialize`, creating a fresh empty instance and new
-TLS certificates, and it deletes `grastate.dat`, which trips the reboot gate above.
+marker in the data directory. When the next start finds the marker and no `mysql/` folder, it clears the
+directory, makes a fresh empty instance with `mysqld --initialize`, and joins, which brings a new full
+copy. So start it again and leave the files alone. The marker matters: without it, a start in a
+half-emptied directory fails (see [the table below](#a-node-that-crashed-or-was-killed)).
 
 ## Planned reboot of one node
 
@@ -135,20 +171,27 @@ and before the morning digest, outside the WhatJobs syncs, and tell whoever is o
    queued, so wait for the pid to change), then set `DB_HOST_READ_IP` and recreate batch-prod.
    For the write node, the same with `MYSQL_HOST` and `DB_HOST_IP`. Recreating batch-prod while
    `ripple:expand` is running leaves its lock held; clear it afterwards or the job skips until
-   the lock expires. This step is not optional: nothing fails over by itself (the Go API falls back from the
-   read replica to the write host only, the batch has one write host, the load balancer carries no
-   MySQL backend), so skipping it means every write, or every read, fails for as long as the
-   database is down.
+   the lock expires. For the write node this step is not optional: there is one write host and the load
+   balancer carries no MySQL backend, so skipping it means every write fails for as long as the
+   database is down. For the read node it can be skipped, because the API and the batch both fall back to
+   the write node by themselves ([What carries on](#what-carries-on-while-a-data-node-is-away)).
    Then hold the batch scheduler (`supervisorctl stop laravel-scheduler` in batch-prod) until
    the batch moves back. The other node is about to carry every member request, and the
    recreate has just restarted the digests, which run twelve shards at once. With both on one
    node, its routing server, which shares the CPU, times out and badge counts fail.
-3. Drain the API on the node: `monit unmonitor iznik-server-go`, then
-   `killall -SIGQUIT iznik-server-go`. The load balancer's health check marks the node down
-   within seconds and sticky clients move. On the active node this sends all API traffic to the
-   backup node, where it stays for 30 minutes or more.
-4. Take monit's hands off the rest: `monit unmonitor iznik-spatial-go iznik-routing-go mysqld
-   mysql mysql_processes`. The spatial and routing servers can keep running; they log database
+3. Drain the API on the node. On the load balancer,
+   `echo "@1 set server api_server_backend/<server> state maint" | socat /run/haproxy-master.sock stdio`
+   moves everybody to the other node at once and lets requests in progress finish (`@1 show stat` lists the
+   server names). Then, on the node, `monit unmonitor iznik-server-go` and
+   `killall -SIGQUIT iznik-server-go`. Once its API is back at step 10, `state ready` lets members in again.
+   On the active node this sends all API traffic to the backup node, which may have been idle for days. Its
+   routing server then has to read its map data from disk, and until it has, Browse counts fail with "reach evaluation
+   unavailable": 152 of them in the first seconds on 30 December 2026. Asking its API and routing server about a few dozen
+   places round the country first, until the answers take well under a second, brought that to none.
+4. Take monit's hands off the rest, one check at a time:
+   `for c in iznik-spatial-go iznik-routing-go mysqld mysql mysql_processes; do monit unmonitor $c; done`. Given several
+   names in one command, monit acts on the first and says nothing about the others, so MySQL's checks would stay on and
+   start it again half way through. The spatial and routing servers can keep running; they log database
    errors for the duration and carry on, the spatial server reopens its indexes and the routing
    server keeps its graph. The routing container on the Docker host also reads reach
    data from the write node, so the batch's ripple expansion pauses while that node is down and
@@ -167,8 +210,9 @@ and before the morning digest, outside the WhatJobs syncs, and tell whoever is o
    with wrong seqno" and the unit failed, the saved position and the bypass handshake disagreed by
    a few seqnos; `systemctl reset-failed mysql` and `systemctl start mysql` again recovers the
    position from InnoDB and the IST then succeeds. One retry, not a wipe.
-8. Give the services back, the API last: `monit monitor mysqld mysql mysql_processes
-   iznik-spatial-go iznik-routing-go`, then `monit start iznik-routing-go` (and
+8. Give the services back, the API last:
+   `for c in mysqld mysql mysql_processes iznik-spatial-go iznik-routing-go; do monit monitor $c; done` (one at a time, as
+   in step 4), then `monit start iznik-routing-go` (and
    `iznik-spatial-go`) if it is not running. Both are watched only through their ports, so
    monitoring them again does not start them, and monit would not restart routing for 15
    minutes. Wait until the routing server answers `/health` and its internal route (monit's
@@ -195,31 +239,211 @@ swap if the plan is to leave the roles the other way round, and skip step 9 on t
 
 ## A node that crashed or was killed
 
-Just `systemctl start mysql`. The wrapper runs `--wsrep-recover`, finds the position, and
-the node rejoins by IST or SST as above. If it is within 5 minutes of a reboot, wait, or
-start it by hand; the gate applies only to automatic starts.
+This usually ends in one command, `systemctl start mysql`. The steps before it take two minutes. They stop that
+command from failing, or from being run by monit while you are still looking.
+
+1. **Is it already coming back?** `systemctl status mysql`. If it says "activating", go to step 6. systemd starts it
+   again by itself after a `kill -9`, though not after a crash of its own, and monit starts it within a minute of
+   finding no `mysqld` running.
+
+2. **Is the other data node all right?** On that node:
+
+   ```
+   mysql -e "SHOW STATUS WHERE Variable_name IN ('wsrep_cluster_status','wsrep_cluster_size','wsrep_local_state_comment')"
+   ```
+
+   You want Primary, 2 (itself and the arbitrator) and Synced. If it says `non-Primary`, go to
+   [the next section](#the-node-that-is-left-is-not-primary) first. 3 and `Donor/Desynced` mean that something on the node that
+   is down has already joined and is taking a copy. That is either systemd or monit bringing it back, or
+   [a second mysqld](#a-second-mysqld-on-the-node): step 4 tells you which.
+
+3. **Pause monit's checks on the node that is down.** After a crash with no reboot, monit is still running, and two
+   of its checks (`mysqld` and `mysql`) can start MySQL while you are looking:
+
+   ```
+   for c in mysql mysqld mysql_processes iznik-server-go iznik-routing-go iznik-spatial-go; do monit unmonitor $c; done
+   ```
+
+   This only pauses the checks. The servers keep running. Pausing `mysql` pauses the API, routing and spatial checks too,
+   because they depend on it. Leave monit alone on the other node.
+
+4. **Is any `mysqld` still running on the node?**
+
+   ```
+   systemctl show -p MainPID mysql
+   ps -eo pid,ppid,user,lstart,args | grep -E '[m]ysqld|[w]srep_sst'
+   ```
+
+   A `mysqld` that is not the MainPID is [a second one](#a-second-mysqld-on-the-node). Deal with it before you start
+   the service. The exception is while the unit is "activating": the wrapper then runs one of its own for a minute or two, with
+   `--wsrep_recover` or `--initialize` in its command.
+
+5. **Save the error log, look at the data directory, and start it.** Copy `/var/lib/mysql/<host>.log` somewhere outside
+   `/var/lib/mysql`. Then `ls -A /var/lib/mysql`:
+
+   | What is there | What to do |
+   |---|---|
+   | A `mysql/` folder, whatever else is missing | Start it |
+   | `sst_in_progress`: a full copy was cut short | Start it. Leave the marker where it is |
+   | Neither of those, but other files | Move everything out first. As it is, the start fails: "--initialize specified but the data directory has files in it" |
+   | Nothing | Start it |
+
+   To move everything out:
+
+   ```
+   du -sh /var/lib/mysql; df -h /
+   d=/root/mysql-left-over-$(date +%Y%m%d-%H%M); mkdir $d
+   find /var/lib/mysql -mindepth 1 -maxdepth 1 -exec mv -t $d {} +
+   ```
+
+   Look at the first line before you move anything. `/root` is on the same disk, so moving files frees no space, and the new copy
+   needs about 170 GB. If a cut-short copy has left a lot behind, keep the error log and delete the rest instead, but only
+   when the other node says Primary and Synced: it is then the only copy there is.
+
+   To start it:
+
+   ```
+   systemctl reset-failed mysql
+   systemctl start --no-block mysql
+   ```
+
+   Without `--no-block` the command does not come back until the node has caught up. Within 5 minutes of a reboot
+   it is refused, so wait. The node takes what it needs from the other one: only the writes it missed if it can, a full
+   copy if it cannot.
+
+6. **Watch it** with `tail -f /var/lib/mysql/<host>.log`. "Proceeding with SST" means a full copy, and
+   `df -h /var/lib/mysql` shows how far that has got. `mysql` cannot connect until it is over.
+
+7. **When the log says "Synchronized with group, ready for connections"**, run the command from step 2 on both nodes.
+   You want Primary, 3 and Synced on each. If the size stays at 2, look at `systemctl status garb` on the
+   arbitrator machine.
+
+8. **Give monit its checks back.** Check first that the servers answer:
+
+   ```
+   for u in 8192/api/group 8197/health 8194/health; do curl -s -o /dev/null -w "$u %{http_code}\n" http://127.0.0.1:$u; done
+   for c in mysql mysqld mysql_processes iznik-spatial-go iznik-routing-go iznik-server-go; do monit monitor $c; done
+   ```
+
+   They were only unwatched, not stopped, so nothing restarts. Use `monit start` only for one that did not answer 200, and the
+   API last. `monit summary` should then show nothing as "Not monitored".
+
+9. **The next day**, if it took a full copy, check the donor's
+   [write-set cache](#the-write-set-cache-after-the-node-has-served-an-sst).
+
+### How long a full copy takes
+
+Measured on 30 December 2026 for 172 GB, with the donor serving members throughout:
+
+| | Time |
+|---|---|
+| Start command to the copy being requested (it makes a fresh empty instance first) | 14 seconds |
+| Copying, at about 16 GB a minute | 10 min 46 s |
+| Preparing it and moving it into place | 13 seconds |
+| Catching up with what was written meanwhile | 4 seconds |
+| **Start command to Synced** | **11 min 17 s** |
+
+### A second mysqld on the node
+
+Never run the `mysqld` program on a data node to look something up. Whatever it is asked to do, it reads the live
+configuration, opens and rewrites the running server's write-set cache (`galera.cache`), replaces `gvwstate.dat` with one
+owned by root, and tries to join the cluster. On 30 December 2026 `mysqld --verbose --help`, run on the read node to see
+which configuration files it reads, brought the real server down nine seconds later. The second one then joined in
+its place and asked for a full copy, which emptied the data directory. In the rehearsal the same command did
+nothing visible four times and brought the server down the fifth, so a harmless try proves nothing.
+
+**How to tell.** The `ps` in step 4 shows a `mysqld` that is not the service's MainPID, usually owned by root.
+monit does not notice, because its check is satisfied by any process with that name.
+
+**What to do.** `kill <pid>`, then `kill -9 <pid>` if it is still there after 15 seconds. It is the one `mysqld` that
+it is right to kill: it is not the server, and if it finishes, the files it leaves belong to root. Then:
+
+- See that its helpers went with it: `ps -eo pid,args | grep -E '[w]srep_sst|[s]ocat|[x]bstream'` prints nothing, and
+  `ss -ltnp | grep -E ':(3306|4444|4567|4568) '` shows nothing listening. Kill what is left.
+- Give back any file it made: `find /var/lib/mysql ! -user mysql -exec chown mysql:mysql {} +`.
+- The donor logs a failed transfer and is Synced again within a minute. Wait for that, then carry on from step 5.
+
+## The node that is left is not Primary
+
+With one data node away, the other needs the arbitrator as well. If it cannot reach it for about 15 seconds it says
+`non-Primary` and refuses everything, reads included: "WSREP has not yet prepared node for application use".
+
+Within a minute or so monit restarts MySQL on a node in that state. That is deliberate: a node left like that gives
+members errors for as long as it lasts, and it is better for it to go down. A node restarted like this cannot start
+again by itself, even if the arbitrator is back. So what to do depends on whether MySQL is still running:
+
+- **It is still running.** Start the arbitrator on its own machine: `systemctl restart garb`. The data node is Primary
+  again by itself within a minute.
+
+  If the arbitrator is not coming back, you can tell the last node to carry on alone. **First make sure that MySQL is
+  down on the other data node, and not just out of reach.** If it is running there, you make two separate clusters, each
+  taking writes, and they can never be joined up again. Log in to that machine: `pgrep -x mysqld` must print nothing. If
+  you cannot log in to it, power it off in Krystal's control panel first.
+
+  Then run this on the last node. It takes a second, nothing restarts, and the others join it later in the ordinary way.
+  monit restarts MySQL here within a minute or so of its going non-Primary; if that happens first, the next section is the
+  way back:
+
+  ```
+  mysql -e "SET GLOBAL wsrep_provider_options='pc.bootstrap=YES'"
+  ```
+
+- **It has gone down, or is stuck starting.** Go to the next section, and start from this node: it has everything.
 
 ## The whole cluster is down
 
-1. On every node, find the most advanced position: read `grastate.dat` if it has a `seqno`
-   other than -1, otherwise run `mysqld --wsrep-recover` and read "Recovered position" from
-   the log it writes. Pick the node with the highest `seqno`. Bootstrapping from any other
-   node loses the transactions it does not have.
-2. On that node only, set `safe_to_bootstrap: 1` in `grastate.dat`, then
-   `systemctl start mysql@bootstrap`.
-3. On the other nodes, `systemctl start mysql`. They join by IST or SST.
-4. When all are Synced, on the bootstrap node `systemctl stop mysql@bootstrap` and then
+For when MySQL is down on both data nodes, or stuck starting on both. Stuck means that the unit still says "activating"
+after two minutes, and the log stops at "The server will wait indefinitely to reach PC" or "No node with complete state".
+
+Two data nodes that went down together do not find each other again by themselves, and it is the same when all three
+machines lost power. One of the data nodes has to be told to start the cluster:
+
+1. **Pause monit's checks on both nodes** with the loop in step 3 of
+   [the section above](#a-node-that-crashed-or-was-killed), or it will start MySQL while you work. After a reboot monit is
+   not running, so there is nothing to pause. Then **stop MySQL on both**:
+   `systemctl stop mysql`. On a stuck node this takes up to 90 seconds. Wait until `pgrep -x mysqld` prints nothing on
+   either.
+2. **Find the node with the newest data.** On each:
+
+   ```
+   bash /usr/bin/mysql-systemd galera-recovery
+   ```
+
+   It prints `--wsrep_start_position=<cluster id>:<number>`, whether the node was stopped cleanly or crashed. Take the
+   node with the higher number, or the write node if they are equal. Starting from the other one loses the
+   writes it does not have. A node that prints a cluster id of all zeros has no data to start from.
+
+   If the two cluster ids are different, the numbers cannot be compared: the nodes have been separate clusters, and each
+   may have writes that the other lacks. Start from the one that members were using last. The other's data is replaced
+   when it joins, so copy its data directory to another machine first. It is about 170 GB, and will not fit beside the
+   original.
+3. **Start the cluster from that node only.** Set `safe_to_bootstrap: 1` in its `/var/lib/mysql/grastate.dat`, then:
+
+   ```
+   systemctl reset-failed mysql
+   systemctl start mysql@bootstrap
+   ```
+
+   It is Primary within seconds. If it is the write node, the site works again from here. If it is the read node, everything
+   that writes still fails until the other one is back, or until you move the writes (step 2 of
+   [Cycling a data node](#cycling-a-data-node-and-both-in-turn)). The 5 minutes after a reboot do not apply to this
+   start.
+4. **Check the arbitrator**: `systemctl status garb` on its machine. If it stayed up through all this it has joined by
+   itself. If it was started while there was no cluster it has given up: `systemctl restart garb`.
+5. **Start the other data node**: `systemctl start --no-block mysql`. It joins by IST or SST. This one is refused within
+   5 minutes of a reboot.
+6. **When both are Synced and the size is 3**, on the node from step 3 run `systemctl stop mysql@bootstrap`, then
    `systemctl start mysql`, so it is running under the ordinary unit again. Until you do,
    `systemctl start mysql` there is refused.
    If the bootstrap was done by hand with `mysqld --wsrep-new-cluster` instead of the unit, this
    step is `mysqladmin shutdown` followed by `systemctl start mysql` (see the hand-started node
-   above). Do it only once the other data node is Synced: the bootstrap node is the only one with
-   the data until then.
+   above). Do it only once the other data node is Synced: until then this node is the only one with
+   the data.
+7. **Give monit its checks back** on both: step 8 of [the crash section](#a-node-that-crashed-or-was-killed).
 
-Galera's `pc.recovery` (on by default) saves the last primary component in `gvwstate.dat`
-and will re-form the cluster by itself if all nodes come back with that file intact, which
-makes step 2 unnecessary after a clean simultaneous power loss. It cannot help when data
-directories have been removed.
+The arbitrator has a setting, `WORK_DIR` in `/etc/default/garb`, that makes it remember which cluster it was in. In the
+rehearsal the cluster then came back by itself after a power cut. It is left off on purpose: Percona ships it switched
+off and does not recommend it (decided 30 December 2026).
 
 ## The write-set cache after the node has served an SST
 
@@ -245,8 +469,8 @@ come and go, and `wsrep_local_cached_downto` moving. Frozen: the same `cached_do
 reading while `last_committed` climbs, and a new page file every 10 to 20 minutes. The error
 log shows each one as "Created page ... gcache.page.NNNNNN" and never "Deleted page". The
 sharpest sign is in the process: one thread of `mysqld` named `galera_recv-0` with hours of CPU
-(`for t in /proc/0 0pgrep -o -x mysqld)/task/*; do echo "0 0cat /comm) 0 0awk '{print (+)/100}' /stat)"; done | sort -k2 -rn | head`)
-and one such thread per page file behind it with none. That is the page-removal thread spinning
+(`ps -L -p $(pgrep -o -x mysqld) -o cputimes,comm | sort -rn | head` lists the busiest threads, in seconds of
+CPU) and one such thread per page file behind it with none. That is the page-removal thread spinning
 on a buffer it cannot discard, with every later removal thread waiting on it; it also costs the
 node a full core for as long as it runs.
 
@@ -266,6 +490,12 @@ warning, but only to something that is counting.
 
 ## Things not to do
 
+- Running the `mysqld` program on a data node while its server is up, `--help` and `--version` included. See [A second
+  mysqld](#a-second-mysqld-on-the-node). To see a setting, ask the server (`mysql -e "SHOW VARIABLES LIKE
+  '...'"`), read the files in `/etc/mysql`, or run `my_print_defaults mysqld`, which lists what they add up to.
+- Restarting MySQL by hand on a node that says `non-Primary`. It cannot start again alone. See [The node that is left
+  is not Primary](#the-node-that-is-left-is-not-primary).
+- Removing `sst_in_progress`. It tells the wrapper to clear up after a copy that was cut short.
 - `killall -9 mysqld` to make a slow stop or a joining node go away. It leaves `seqno: -1`,
   forces a recovery run on the next start, and if the node was mid-SST leaves a partial data
   directory. Under `Restart=on-abort` systemd then starts the recovery `mysqld` itself, and a
@@ -287,8 +517,9 @@ warning, but only to something that is counting.
 ## Where the evidence is
 
 - `journalctl -u mysql` (and `-u mysql@bootstrap`): every start, stop, refusal and abort,
-  with times. This survives a data-directory wipe; the error log does not, because it lives
-  in `/var/lib/mysql/<host>.log`.
+  with times. This survives a data-directory wipe. The error log, `/var/lib/mysql/<host>.log`, survives
+  an SST but not a wipe, by hand or by the wrapper after a half-finished SST, so copy it somewhere else
+  before you start a node that has crashed.
 - `/var/lib/mysql/innobackup.*.log`: the SST logs on both sides, with timestamps at each
   phase; the donor writes `innobackup.backup.log`, the joiner `decompress`, `prepare` and
   `move`.

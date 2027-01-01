@@ -5,6 +5,7 @@ namespace Tests\Unit\Models;
 use App\Models\Message;
 use App\Models\MessageGroup;
 use App\Models\MessageOutcome;
+use App\Models\User;
 use Tests\TestCase;
 
 class MessageModelTest extends TestCase
@@ -313,6 +314,25 @@ class MessageModelTest extends TestCase
         $message = $this->createTestMessage($user, $group);
 
         $this->assertEquals($user->id, $message->fromUser->id);
+    }
+
+    public function test_poster_name_comes_from_the_account_when_it_is_loaded(): void
+    {
+        $message = new Message(['fromname' => 'Old Name']);
+        $message->setRelation('fromUser', new User(['fullname' => 'robin@example.com']));
+
+        $this->assertSame('robin', $message->posterName());
+    }
+
+    public function test_poster_name_without_an_account_is_the_stored_one_shortened(): void
+    {
+        $message = new Message(['fromname' => 'robin@example.com']);
+        $message->setRelation('fromUser', null);
+        $this->assertSame('robin', $message->posterName());
+
+        $message->fromname = null;
+        $this->assertSame('Freegler', $message->posterName());
+        $this->assertSame('A Freegler', $message->posterName('A Freegler'));
     }
 
     public function test_groups_relationship(): void

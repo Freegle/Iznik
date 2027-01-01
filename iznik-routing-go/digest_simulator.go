@@ -377,6 +377,9 @@ func handleDigestSimulator(g *Graph, spatialURL string) fiber.Handler {
 		if topCap > len(dedupedAvailable) {
 			topCap = len(dedupedAvailable)
 		}
+		if topCap < 0 {
+			topCap = 0
+		}
 		selected := dedupedAvailable[:topCap]
 		deferred := dedupedAvailable[topCap:]
 
@@ -429,7 +432,7 @@ func parseFloatQuery(c *fiber.Ctx, key string, def, min, max float64) float64 {
 		return def
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return def
 	}
 	if v < min {

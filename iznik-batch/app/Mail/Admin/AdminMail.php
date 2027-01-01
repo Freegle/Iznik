@@ -96,8 +96,10 @@ class AdminMail extends MjmlMailable implements DescribesMemberContent
         $this->volunteers = $volunteers;
         $this->userSite = config('freegle.sites.user');
 
-        // Marketing opt-out shown for non-essential admins.
-        $this->marketingOptOutUrl = !$this->essential ? $user->marketingOptOutUrl() : null;
+        // Marketing opt-out shown for non-essential admins. A test copy goes to someone other than
+        // the moderator it is built for, so its link carries no login key.
+        $this->marketingOptOutUrl = $this->essential ? null
+            : ($testRecipient ? $this->userSite . '/marketing-optout' : $user->marketingOptOutUrl());
 
         $this->adminId = isset($admin['id']) ? (int) $admin['id'] : null;
 

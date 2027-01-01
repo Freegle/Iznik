@@ -47,7 +47,7 @@ const driveMaxSpeedMS = 32.0
 // nodes reachable by car within limitSeconds.
 func Isochrone(g *Graph, lat, lng float64, limitSeconds float32) IsochroneResult {
 	origin := nearestDriveNode(g, lat, lng)
-	if origin == noNode {
+	if origin == noNode || !searchLimitOK(limitSeconds) {
 		return IsochroneResult{ReachedNodes: map[NodeID]float32{}, DistM: map[NodeID]float32{}}
 	}
 

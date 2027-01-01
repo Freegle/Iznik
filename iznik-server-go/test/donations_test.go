@@ -121,8 +121,8 @@ func TestAddDonationZeroAmount(t *testing.T) {
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
 	_, token := CreateTestSession(t, userID)
 
-	// No GiftAid permission needed for zero amount.
-	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+	// No GiftAid permission needed for a zero amount recorded against yourself.
+	targetUserID := userID
 
 	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
 	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
@@ -319,6 +319,70 @@ func TestBulkUploadDonationsSkipsInvalid(t *testing.T) {
 	db.Exec("DELETE FROM users_donations WHERE TransactionID = 'PPGF-VALID-001'")
 }
 
+// The Housekeeper plugin sends the last three months of donations every day.
+func TestBulkUploadDonationsSentAgainKeepTheirMember(t *testing.T) {
+	prefix := uniquePrefix("BulkDonAgain")
+	adminID := CreateTestUser(t, prefix, utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, adminID)
+	donorID := CreateTestUser(t, prefix+"_donor", utils.SYSTEMROLE_USER)
+	db := database.DBConn
+	email, txid := prefix+"@example.com", prefix+"-1"
+	db.Exec("INSERT INTO users_emails (userid, email) VALUES (?, ?)", donorID, email)
+	t.Cleanup(func() { db.Exec("DELETE FROM users_donations WHERE TransactionID = ?", txid) })
+
+	send := func() map[string]interface{} {
+		body := `{"donations":[{"date":"2026-01-15","donor_name":"Robin Page","email":"` + email + `","program":"PayPal Give at Checkout","amount":1.00,"transaction_id":"` + txid + `"}]}`
+		req := httptest.NewRequest("POST", "/api/donations/bulk?jwt="+token, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := getApp().Test(req)
+		assert.NoError(t, err)
+		assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+		var result map[string]interface{}
+		json2.Unmarshal(rsp(resp), &result)
+		return result
+	}
+	member := func() uint64 {
+		var id *uint64
+		db.Raw("SELECT userid FROM users_donations WHERE TransactionID = ?", txid).Scan(&id)
+		if id == nil {
+			return 0
+		}
+		return *id
+	}
+
+	assert.Equal(t, float64(1), send()["inserted"])
+	assert.Equal(t, donorID, member())
+
+	// The donor leaves. Their address no longer finds anybody, but we still know who gave this.
+	db.Exec("DELETE FROM users_emails WHERE email = ?", email)
+	db.Exec("UPDATE users SET deleted = NOW() WHERE id = ?", donorID)
+	send()
+	assert.Equal(t, donorID, member())
+}
+
+func TestBulkUploadDonationsSaysWhatItCouldNotSave(t *testing.T) {
+	prefix := uniquePrefix("BulkDonFail")
+	adminID := CreateTestUser(t, prefix, utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, adminID)
+	db := database.DBConn
+	t.Cleanup(func() { db.Exec("DELETE FROM users_donations WHERE TransactionID LIKE ?", prefix+"%") })
+
+	body := `{"donations":[
+		{"date":"2026-01-15","donor_name":"Robin Page","email":"","program":"PayPal Give at Checkout","amount":1.00,"transaction_id":"` + prefix + `-1"},
+		{"date":"31/12/2026","donor_name":"Sam Page","email":"","program":"PayPal Give at Checkout","amount":1.00,"transaction_id":"` + prefix + `-2"}
+	]}`
+	req := httptest.NewRequest("POST", "/api/donations/bulk?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := getApp().Test(req)
+	assert.NoError(t, err)
+
+	var result map[string]interface{}
+	json2.Unmarshal(rsp(resp), &result)
+	assert.Equal(t, float64(1), result["inserted"])
+	assert.Equal(t, float64(0), result["skipped"])
+	assert.Equal(t, float64(1), result["failed"])
+}
+
 func TestBulkUploadDonationsRequiresAdmin(t *testing.T) {
 	prefix := uniquePrefix("BulkDonAuth")
 	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
@@ -474,4 +538,57 @@ func TestAddDonationNegativeAmountNeedsPermission(t *testing.T) {
 	resp, _ := getApp().Test(req)
 	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
 	assert.Equal(t, int64(0), addDonationRows(targetUserID), "no donation may be added without the permission")
+}
+
+// Without the GiftAid permission a member may only record a zero amount against themselves.
+func TestAddDonationZeroAmountForSomeoneElseNeedsPermission(t *testing.T) {
+	prefix := uniquePrefix("AddDonZeroOther")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusForbidden, resp.StatusCode)
+	assert.Equal(t, int64(0), addDonationRows(targetUserID))
+}
+
+// A member's own zero amount is dated now, whatever date was sent.
+func TestAddDonationZeroAmountOwnIsDatedNow(t *testing.T) {
+	prefix := uniquePrefix("AddDonZeroDate")
+	userID := CreateTestUser(t, prefix, utils.SYSTEMROLE_USER)
+	_, token := CreateTestSession(t, userID)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2037-01-01 00:00:00"}`, userID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var ageSeconds int64
+	database.DBConn.Raw("SELECT ABS(TIMESTAMPDIFF(SECOND, timestamp, NOW())) FROM users_donations WHERE userid = ? ORDER BY id DESC LIMIT 1", userID).Scan(&ageSeconds)
+	assert.Less(t, ageSeconds, int64(300), "the date sent is not used")
+}
+
+// A Gift Aid volunteer still records a donation for anyone, on the date they give.
+func TestAddDonationVolunteerKeepsDate(t *testing.T) {
+	prefix := uniquePrefix("AddDonVolDate")
+	adminID := CreateTestUser(t, prefix, utils.SYSTEMROLE_ADMIN)
+	_, token := CreateTestSession(t, adminID)
+	targetUserID := CreateTestUser(t, prefix+"Target", utils.SYSTEMROLE_USER)
+
+	body := fmt.Sprintf(`{"userid":%d,"amount":0,"date":"2026-01-15 12:00:00"}`, targetUserID)
+	req := httptest.NewRequest("PUT", "/api/donations?jwt="+token, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, _ := getApp().Test(req)
+	assert.Equal(t, fiber.StatusOK, resp.StatusCode)
+
+	var ts string
+	database.DBConn.Raw("SELECT DATE_FORMAT(timestamp, '%Y-%m-%d') FROM users_donations WHERE userid = ? ORDER BY id DESC LIMIT 1", targetUserID).Scan(&ts)
+	assert.Equal(t, "2026-01-15", ts)
 }

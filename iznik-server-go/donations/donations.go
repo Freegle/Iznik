@@ -243,6 +243,15 @@ func AddDonation(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "Permission denied")
 	}
 
+	// A zero amount gives the Supporter badge. Gift Aid volunteers record one for anyone, on the
+	// date they give; any other member only for themselves, dated now.
+	if req.Amount == 0 && !isGiftAidAdmin(myid) {
+		if req.UserID != myid {
+			return fiber.NewError(fiber.StatusForbidden, "Permission denied")
+		}
+		req.Date = time.Now().Format("2006-01-02 15:04:05")
+	}
+
 	// Look up the target user's name and preferred email. A NULL `fullname` is
 	// common for perfectly valid donors (they may have only firstname/lastname),
 	// so it must NOT be treated as a missing user. Check existence via the id and
@@ -359,6 +368,15 @@ type BulkDonation struct {
 	TransactionID string  `json:"transaction_id"`
 }
 
+func isDonationDate(s string) bool {
+	for _, layout := range []string{"2006-01-02", "2006-01-02 15:04:05", time.RFC3339} {
+		if _, err := time.Parse(layout, s); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // BulkUploadDonations records multiple donations from an external source like PayPal Giving Fund.
 // Matches the logic in the legacy V1 PHP paypal_giving_fund script.
 // @Summary Bulk upload donations
@@ -393,6 +411,7 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 			"inserted": 0,
 			"updated":  0,
 			"skipped":  0,
+			"failed":   0,
 		})
 	}
 
@@ -400,7 +419,8 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 
 	inserted := 0
 	updated := 0
-	skipped := 0
+	skipped := 0 // not a donation we record, or nothing to change
+	failed := 0  // could not be saved
 
 	for _, d := range req.Donations {
 		if d.Amount <= 0 || d.Amount >= 10000 {
@@ -411,6 +431,12 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 
 		if d.TransactionID == "" {
 			skipped++
+			continue
+		}
+
+		// The database stores a date it cannot read as 0000-00-00, without an error.
+		if !isDonationDate(d.Date) {
+			failed++
 			continue
 		}
 
@@ -440,7 +466,9 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 		// which means GiftAidClaimService will never try to reclaim it.
 		result := db.Table("users_donations").Clauses(clause.OnConflict{
 			DoUpdates: clause.Set{
-				{Column: clause.Column{Name: "userid"}, Value: clause.Column{Table: "excluded", Name: "userid"}},
+				// The same donations are sent again for weeks. One that no longer finds a member, because
+				// they have left or changed their address, keeps the member it had.
+				{Column: clause.Column{Name: "userid"}, Value: gorm.Expr("COALESCE(VALUES(userid), userid)")},
 				{Column: clause.Column{Name: "timestamp"}, Value: clause.Column{Table: "excluded", Name: "timestamp"}},
 				{Column: clause.Column{Name: "source"}, Value: clause.Column{Table: "excluded", Name: "source"}},
 				{Column: clause.Column{Name: "GrossAmount"}, Value: clause.Column{Table: "excluded", Name: "GrossAmount"}},
@@ -458,7 +486,7 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 
 		if result.Error != nil {
 			log.Printf("Bulk donation insert failed for txid %s: %v", d.TransactionID, result.Error)
-			skipped++
+			failed++
 			continue
 		}
 
@@ -478,5 +506,6 @@ func BulkUploadDonations(c *fiber.Ctx) error {
 		"inserted": inserted,
 		"updated":  updated,
 		"skipped":  skipped,
+		"failed":   failed,
 	})
 }

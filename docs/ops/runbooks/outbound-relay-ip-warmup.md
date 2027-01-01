@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-09-15
+last_reviewed: 2026-12-31
 owner: Freegle dev team
 covers:
   - scripts/bulk2/ip-warmup.sh
@@ -39,6 +39,11 @@ directions (`sky.com` is Yahoo-hosted; `btinternet.com` is not). It writes
 with every domain seen in recent traffic whose MX resolves into it. A group enters play
 on refusals and leaves only when the primary is *confirmed* accepting it again - more
 sends than refusals, from the primary, in a window the log sample actually covered.
+Only postfix's own `smtp` delivery lines are counted, and only the recipient and status
+written before the remote server's reply, so reply text and logged Subject headers count
+for nothing. A refusal is credited to the group of the server that gave it (`relay=`),
+not to whatever the domain's MX says later. `scripts/bulk2/tests/test-maillog-counting.sh`
+checks this, and the same for `adaptive-shaper.sh`.
 
 **`ip-warmup.sh`** (every minute) does the routing. For each (candidate address, group)
 pair it creates a dedicated postfix transport (`<candidate><group>`, e.g.

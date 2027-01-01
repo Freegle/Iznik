@@ -159,11 +159,11 @@ async function recordRun({ apiUrl, jwt, run, fetchImpl = fetch }) {
   if (!jwt) return null
   try {
     const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
-    // The Go API reads the JWT from ?jwt= or a bare Authorization header; it
-    // does not strip a "Bearer " prefix. Same form as get_user_dump.
-    const res = await fetchImpl(`${apiUrl}/api/supportai/runs?jwt=${encodeURIComponent(jwt)}`, {
+    // The Go API takes the JWT as a bare Authorization header, with no "Bearer " prefix.
+    // Same form as get_user_dump.
+    const res = await fetchImpl(`${apiUrl}/api/supportai/runs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: jwt },
       body: JSON.stringify(run),
       signal,
     })

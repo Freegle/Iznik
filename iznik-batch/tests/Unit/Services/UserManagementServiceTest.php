@@ -843,6 +843,23 @@ class UserManagementServiceTest extends TestCase
 
         $this->assertGreaterThanOrEqual(1, $stats['removed']);
 
+        // They moderate no community, so they become an ordinary member.
+        $user->refresh();
+        $this->assertEquals(User::SYSTEMROLE_USER, $user->systemrole);
+    }
+
+    public function test_update_support_roles_leaves_a_moderator_as_moderator(): void
+    {
+        $user = $this->createTestUser();
+        $group = $this->createTestGroup();
+        $this->createMembership($user, $group, ['role' => Membership::ROLE_MODERATOR]);
+
+        DB::table('users')->where('id', $user->id)->update([
+            'systemrole' => User::SYSTEMROLE_SUPPORT,
+        ]);
+
+        $this->service->updateSupportRoles();
+
         $user->refresh();
         $this->assertEquals(User::SYSTEMROLE_MODERATOR, $user->systemrole);
     }

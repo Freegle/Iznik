@@ -69,6 +69,12 @@ func buildGetLogsQuery(logtype string, groupid uint64, userid uint64, logsubtype
 		where = append(where, "NOT (logs.type = 'User' AND logs.subtype IN ('Created', 'Merged'))")
 	}
 
+	if !isAdmin && len(modGroupIDs) == 0 {
+		// Only Support, Admin and moderators may read logs. Return nothing
+		// rather than everything if a caller with no communities gets here.
+		where = append(where, "1=0")
+	}
+
 	if groupid > 0 {
 		where = append(where, "logs.groupid = ?")
 		args = append(args, groupid)
@@ -219,6 +225,10 @@ func GetLogs(c *fiber.Ctx) error {
 
 		// Get all groups this user moderates.
 		db.Table("memberships").Where("userid = ? AND role IN (?, ?)", myid, utils.ROLE_MODERATOR, utils.ROLE_OWNER).Pluck("groupid", &modGroupIDs)
+
+		if len(modGroupIDs) == 0 {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"ret": 2, "status": "Not moderator"})
+		}
 
 		if groupid > 0 {
 			// Check they moderate the specific group requested.

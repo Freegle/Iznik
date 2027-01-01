@@ -404,6 +404,14 @@ export const useMemberStore = defineStore('member', {
         authStore.work.relatedmembers--
       }
     },
+    async decideMerge(id, offerid, combine) {
+      await api(this.config).merge.decide(offerid, combine)
+      delete this.list[id]
+      const authStore = useAuthStore()
+      if (authStore.work?.relatedmembers > 0) {
+        authStore.work.relatedmembers--
+      }
+    },
     async ignoreMerge(id, params) {
       console.log('useMemberStore ignoreMerge', id, params)
       await api(this.config).merge.ignore(params)

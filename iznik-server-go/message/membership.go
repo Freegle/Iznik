@@ -1,88 +1,146 @@
 package message
 
 import (
+	"math"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/freegle/iznik-server-go/utils"
 	"gorm.io/gorm"
 )
 
-// maxGroupsForConstantList caps how many of the viewer's group ids we are willing to inline
-// into the membership predicate below.
-//
-// The constant list pays because each id becomes a keyed probe of the (msgid, groupid) index;
-// past some width that stops being a bargain, because a post only ever has as many
-// messages_groups rows as it has been posted to or rippled into, and the join form walks just
-// those. A moderator can be in hundreds of communities, which is the case this cap exists for.
-//
-// UNMEASURED. Every other number behind this rewrite came off production; this one did not.
-// 50 is chosen to sit comfortably above ordinary membership (the measured members were in 1 to
-// 12 groups) and below the moderator tail. Profile a wide-membership account against both forms
-// before treating it as tuned - the method is in analysis/2026-09-17-db-cpu/README.md.
-const maxGroupsForConstantList = 50
+// maxGroupsToListPosts is the most groups that MyGroupsPosts starts from. Somebody in more of them than this, a
+// moderator of hundreds, can see so much of the country that listing their posts first saves little: in 60
+// groups it took 590ms against 640ms on production.
+const maxGroupsToListPosts = 50
 
-// myGroupIDs reads the viewer's group ids. Deliberately unfiltered beyond userid: the predicate
-// it feeds replaces a join to `memberships` that had no other condition on that table either, so
-// narrowing here would silently change which posts the browse feed shows.
+// myGroupIDs reads the viewer's group ids. Deliberately unfiltered beyond userid: narrowing here would
+// silently change which posts the browse feed shows.
 func myGroupIDs(db *gorm.DB, myid uint64) []uint64 {
 	var ids []uint64
 	db.Raw("SELECT groupid FROM memberships WHERE userid = ?", myid).Scan(&ids)
 	return ids
 }
 
-// approvedInMyGroupsPredicate renders "this post is approved in one of the viewer's groups" as a
-// SQL fragment plus its bindings, correlated on msgidCol.
+// recentCopyDays is how far back the first half of MyGroupsPosts looks. Any value gives the same answer: it
+// only decides how much each half has to read. It is a little more than the Browse window (utils.OPEN_AGE),
+// so that only posts kept alive by a repost are left to the second half.
+const recentCopyDays = utils.OPEN_AGE + 10
+
+// oldPostCut splits the posts for MyGroupsPosts. Every copy of a post with this id or a later one arrived in
+// its community at or after from, because a copy is never dated before its post is written.
+type oldPostCut struct {
+	from string // a copy's arrival, as the database writes it
+	id   uint64
+}
+
+const (
+	oldPostCutFor = 6 * time.Hour
+	// How long to do without a split when there is none to be had, before looking again.
+	noOldPostCutFor = time.Minute
+)
+
+var (
+	cutMu    sync.Mutex
+	cut      oldPostCut
+	cutUntil time.Time
+)
+
+// currentOldPostCut works the split out again every few hours; an old one is as right as a new one. The id is
+// that of the last post written on the third day after from. Too high an id only means more posts to look at one
+// by one, but too low a one would lose posts, so it leaves two days to spare and takes the last, not the first.
 //
-// This shape is four of db3's top spatial queries - the mygroups browse feed, its unseen COUNT,
-// a feed variant and a derived-table variant - 0.41 cores between them. Measured clause by
-// clause for a member in 12 groups, it was 70% of the query:
-//
-//	spatial scan only              13-50ms
-//	+ not-viewed (messages_likes)  145-252ms
-//	+ in my groups (EXISTS)        901-1080ms
-//	+ pending guard                1120-1161ms
-//
-// The cost was never the EXISTS itself but how the viewer's groups reached it. Arriving through
-// a join to `memberships`, they are not constants, so MySQL cannot push a groupid into the
-// (msgid, groupid) index: for each of the ~27,000 candidate posts it walked every
-// messages_groups row that post had - and a rippled post has many - before FirstMatch could
-// answer. Reading the group ids first (a handful of rows from `memberships`) and passing them as
-// constants lets the index do the work: 2.2x to 2.4x for members in 5 and 12 groups, a wash for
-// members in one. Same lesson as the microvolunteering antijoin fix: candidates first, constant
-// IN after.
-//
-// Membership is still tested through messages_groups, never messages_spatial.groupid - see the
-// comment above myGroupsMsgIDs for why that distinction matters. This only changes how the
-// viewer's groups reach the predicate, not which table answers it.
-func approvedInMyGroupsPredicate(msgidCol string, groupIDs []uint64, myid uint64) (string, []interface{}) {
-	if len(groupIDs) == 0 {
-		// A member of no communities matches no post. Rendering IN () here would be a syntax
-		// error that took out the whole browse feed, and a new account sits in exactly this
-		// state between signing up and joining its first community.
-		return "FALSE", nil
+// The lock is not held while the database is read: two requests may both work the split out, but none waits.
+func currentOldPostCut(db *gorm.DB) oldPostCut {
+	cutMu.Lock()
+	kept, until := cut, cutUntil
+	cutMu.Unlock()
+	if time.Now().Before(until) {
+		return kept
 	}
 
-	if len(groupIDs) > maxGroupsForConstantList {
-		// Too many to inline - keep the original join form. See maxGroupsForConstantList.
-		return "EXISTS (SELECT 1 FROM messages_groups mg " +
+	from := time.Now().UTC().AddDate(0, 0, -recentCopyDays)
+	const layout = "2006-01-02 15:04:05"
+	// With no split every post counts as an old one and the second half answers for all of them, which is right
+	// and only slower. That is for a day when nothing was posted, or when it could not be read.
+	split, keep := oldPostCut{from: from.Format(layout), id: math.MaxInt64}, noOldPostCutFor
+	var id *uint64
+	db.Table("messages").Select("MAX(id)").
+		Where("arrival >= ? AND arrival < ?", from.AddDate(0, 0, 2).Format(layout), from.AddDate(0, 0, 3).Format(layout)).
+		Scan(&id)
+	if id != nil {
+		split.id, keep = *id, oldPostCutFor
+	}
+
+	cutMu.Lock()
+	defer cutMu.Unlock()
+	cut, cutUntil = split, time.Now().Add(keep)
+	return split
+}
+
+// ForgetOldPostCut makes the next MyGroupsPosts work the split out again. For tests.
+func ForgetOldPostCut() {
+	cutMu.Lock()
+	defer cutMu.Unlock()
+	cutUntil = time.Time{}
+}
+
+// MyGroupsPosts is the messages_spatial rows of the posts approved in one of the viewer's groups: what goes
+// after FROM, under the name alias, and what the WHERE has to add with its bindings.
+//
+// A group is looked for in messages_groups and never in messages_spatial.groupid, which holds only one of a
+// post's groups - see the comment above myGroupsMsgIDs in the isochrone package.
+func MyGroupsPosts(db *gorm.DB, alias string, myid uint64) (from string, where string, args []interface{}) {
+	return postsInGroups(alias, myGroupIDs(db, myid), myid, currentOldPostCut(db))
+}
+
+// PostsInGroup is MyGroupsPosts for one group, whoever is looking.
+func PostsInGroup(db *gorm.DB, alias string, groupID uint64) (from string, where string, args []interface{}) {
+	return postsInGroups(alias, []uint64{groupID}, 0, currentOldPostCut(db))
+}
+
+// postsInGroups starts from the groups and not from the posts. Asked of each post, as an EXISTS, the same
+// question ran on every live post in the country, about 70,000, to find the 2,000 or so in somebody's groups.
+// Measured on production on 2026-12-29 for members in 3 to 25 groups, unseen count: about 550ms that way and
+// 90 to 145ms this way, with the same answer.
+//
+// The groupid index holds the arrival, so recent copies are cheap to list, but a group's whole history is not:
+// with no date the query took 7 seconds. A few posts are live through a repost in one group while their copy in
+// another is older than the date. Those are all old posts, about 2,500 of them, so the second half looks at
+// each old post. Checked on production the same day: of 792,498 live copies, the two halves miss none.
+//
+// STRAIGHT_JOIN and FORCE INDEX keep the order. Left to choose, MySQL goes back to walking every post for a
+// member in six groups or more, and can start the second half from a group's whole history.
+func postsInGroups(alias string, groupIDs []uint64, myid uint64, split oldPostCut) (string, string, []interface{}) {
+	posts := "messages_spatial " + alias
+	if len(groupIDs) == 0 {
+		// A member of no groups matches no post. An empty IN () would be a syntax error that took out the
+		// whole browse feed, and a new account is in this state until it joins its first community.
+		return posts, "FALSE", nil
+	}
+	if len(groupIDs) > maxGroupsToListPosts {
+		return posts, "EXISTS (SELECT 1 FROM messages_groups mg " +
 			"INNER JOIN memberships mem ON mem.groupid = mg.groupid " +
-			"WHERE mg.msgid = " + msgidCol + " AND mem.userid = ? " +
+			"WHERE mg.msgid = " + alias + ".msgid AND mem.userid = ? " +
 			"AND mg.collection = 'Approved' AND mg.deleted = 0)", []interface{}{myid}
 	}
 
-	ids := make([]string, len(groupIDs))
-	for i, g := range groupIDs {
-		// uint64 rendered as decimal - no injection surface, and no binding needed.
-		ids[i] = strconv.FormatUint(g, 10)
-	}
+	approved := "mg.groupid IN (" + idList(groupIDs) + ") AND mg.collection = 'Approved' AND mg.deleted = 0"
 
-	return "EXISTS (SELECT 1 FROM messages_groups mg " +
-		"WHERE mg.msgid = " + msgidCol + " AND mg.groupid IN (" + strings.Join(ids, ",") + ") " +
-		"AND mg.collection = 'Approved' AND mg.deleted = 0)", nil
+	return "(SELECT mg.msgid FROM messages_groups mg WHERE " + approved + " AND mg.arrival >= '" + split.from + "' " +
+		"UNION " +
+		"SELECT old.msgid FROM messages_spatial old FORCE INDEX (msgid) STRAIGHT_JOIN messages_groups mg ON mg.msgid = old.msgid " +
+		"WHERE old.msgid < " + strconv.FormatUint(split.id, 10) + " AND " + approved + ") mine " +
+		"STRAIGHT_JOIN " + posts + " FORCE INDEX (msgid) ON " + alias + ".msgid = mine.msgid", "TRUE", nil
 }
 
-// ApprovedInMyGroups is approvedInMyGroupsPredicate with the viewer's groups read for you. It
-// costs one extra round trip, which is the trade the measurements above are net of.
-func ApprovedInMyGroups(db *gorm.DB, msgidCol string, myid uint64) (string, []interface{}) {
-	return approvedInMyGroupsPredicate(msgidCol, myGroupIDs(db, myid), myid)
+// idList renders ids for an IN list. They are uint64, so there is nothing to inject and nothing to bind.
+func idList(ids []uint64) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = strconv.FormatUint(id, 10)
+	}
+	return strings.Join(out, ",")
 }

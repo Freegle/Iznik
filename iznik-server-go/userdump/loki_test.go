@@ -496,3 +496,22 @@ func TestCollectLoki_ApiHeadersStayWithinTheCap(t *testing.T) {
 	assert.NoError(t, b.db.QueryRow(`SELECT COUNT(*) FROM _sections WHERE name = 'loki_bounds' AND note LIKE 'api_headers: only for the period%'`).Scan(&n))
 	assert.Equal(t, 1, n, "the dump says the headers cover only the newest period")
 }
+
+// Log lines copied into a dump carry no login key.
+func TestCollectLoki_HidesLoginKeysInLines(t *testing.T) {
+	f := &fakeLoki{byMatch: map[string][]lokiEntry{
+		`source="api", user_bucket="10"`: {{tsNs: 5, source: "api", line: `{"user_id":42,"url":"/settings?u=42\u0026k=0123456789abcdef0123456789abcdef"}`}},
+	}}
+	b, err := NewBuilder()
+	assert.NoError(t, err)
+	defer b.Remove()
+
+	end := time.Now().UnixNano()
+	_, err = collectLoki(b, f, 42, nil, end-int64(24*time.Hour), end)
+	assert.NoError(t, err)
+
+	var line string
+	assert.NoError(t, b.db.QueryRow(`SELECT line FROM loki_logs`).Scan(&line))
+	assert.NotContains(t, line, "0123456789abcdef")
+	assert.Contains(t, line, `k=[redacted]`)
+}

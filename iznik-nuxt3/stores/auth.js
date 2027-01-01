@@ -49,7 +49,7 @@ export const useAuthStore = defineStore('auth', {
     storage: piniaPluginPersistedstate.localStorage(),
     // We don't persist much about the user, to avoid data getting 'stuck'.  All we need is enough to log us
     // in, and information about which users have been used on this device.
-    pick: ['auth', 'userlist', 'loggedInEver', 'loginType'],
+    pick: ['auth', 'userlist', 'signInProofs', 'loggedInEver', 'loginType'],
   },
   state: () => ({
     auth: {
@@ -69,7 +69,12 @@ export const useAuthStore = defineStore('auth', {
     groups: [],
     loggedInEver: false,
     userlist: [],
+    // What the server gave this browser when each of those accounts was signed in, by user id. It
+    // only accepts that the browser was signed in to an account if we send this back.
+    signInProofs: {},
     loginType: null,
+    // A page that needs somebody to sign in can say why here, and the sign-in box shows it. Not persisted.
+    loginReason: null,
     loginCount: 0,
     work: {}, // ModTools: moderator work counts
     discourse: {}, // ModTools: Discourse integration
@@ -145,7 +150,7 @@ export const useAuthStore = defineStore('auth', {
       // never rejects, and the wipe must not add latency to error handling.
       clearRestoredSession()
     },
-    setUser(value) {
+    setUser(value, signInProof = null) {
       if (value) {
         // Remember that we have successfully logged in at some point.
         this.loggedInEver = true
@@ -177,7 +182,7 @@ export const useAuthStore = defineStore('auth', {
         // Ensure we don't store any password (it shouldn't get persisted anyway, but let's be careful).
         delete this.user.password
 
-        this.addRelatedUser(value.id)
+        this.addRelatedUser(value.id, signInProof)
 
         if (this.forceLogin) {
           // We have logged in.
@@ -199,7 +204,7 @@ export const useAuthStore = defineStore('auth', {
         this.user = null
       }
     },
-    async addRelatedUser(id) {
+    async addRelatedUser(id, proof = null) {
       if (id) {
         // Keep track of which users we log in as. Guard against a non-array
         // value: userlist is persisted to localStorage, and state shape drift
@@ -209,17 +214,34 @@ export const useAuthStore = defineStore('auth', {
           this.userlist = []
         }
 
-        if (!this.userlist.includes(id)) {
+        const known = this.userlist.includes(id)
+        const proofs = { ...this.signInProofs }
+
+        if (!known) {
           if (this.userlist.length > 9) {
-            this.userlist.pop()
+            delete proofs[this.userlist.pop()]
           }
 
           this.userlist.unshift(id)
+        }
 
-          if (this.userlist.length > 1) {
+        const newlyProved = Boolean(proof) && !proofs[id]
+
+        if (proof && proofs[id] !== proof) {
+          proofs[id] = proof
+        }
+
+        this.signInProofs = proofs
+
+        if (newlyProved) {
+          const accounts = this.userlist
+            .filter((user) => proofs[user])
+            .map((user) => ({ id: user, proof: proofs[user] }))
+
+          if (accounts.length > 1) {
             try {
               // Logged in as multiple users.  Let the server know.  This can fail, but we don't care.
-              await this.$api.session.related(this.userlist)
+              await this.$api.session.related(accounts)
             } catch (e) {}
           }
         }
@@ -227,6 +249,7 @@ export const useAuthStore = defineStore('auth', {
     },
     clearRelated() {
       this.userlist = []
+      this.signInProofs = {}
     },
     disableGoogleAutoselect(attempt = 0) {
       // SSR / torn-down test environments have no window. A bare `window`
@@ -283,7 +306,11 @@ export const useAuthStore = defineStore('auth', {
       enterLogoutMode()
 
       try {
-        await this.$api.session.logout()
+        // From the app, the push token goes too, so this phone stops getting this member's
+        // notifications. Their other devices are not touched.
+        await this.$api.session.logout(
+          mobileStore.isApp ? mobileStore.mobilePushId || null : null
+        )
       } catch (e) {
         // The sign-out did not happen, so the app has to keep working: leave logout mode or every
         // later request is aborted until the page is reloaded.
@@ -484,6 +511,7 @@ export const useAuthStore = defineStore('auth', {
       // We're so vain, we probably think this call is about us.
       let me = null
       let groups = null
+      let signInProof = null
       let serverError = false
 
       // Use V2 API (Go backend) - GET /session returns {me, groups, work, discourse, ...}
@@ -519,6 +547,7 @@ export const useAuthStore = defineStore('auth', {
             me.emails = sessionData.emails || []
 
             groups = sessionData.groups || []
+            signInProof = sessionData.signinproof || null
 
             // Fetch full group details for each membership. The session response
             // only returns membership-specific data (groupid, role, etc.) - group
@@ -577,7 +606,7 @@ export const useAuthStore = defineStore('auth', {
         }
 
         // Set the user, which will trigger various re-rendering if we were required to be logged in.
-        this.setUser(me)
+        this.setUser(me, signInProof)
         this.userFetchedAt = Date.now()
 
         await this.savePushId() // Tell server our mobile push notification id, if available
@@ -806,11 +835,9 @@ export const useAuthStore = defineStore('auth', {
         dbg?.info('savePushId: skipped — not logged in or no token')
       }
     },
-    // Remember that we've logged out
-    // It could tell the server to invalidate pushid
-    // However we simply zap acceptedMobilePushId so it is sent when logged in
+    // The server forgot this phone's token for the member who signed out (logout sends it).
+    // Zap acceptedMobilePushId so the token is sent again for whoever signs in next.
     logoutPushId() {
-      // TODO
       const mobileStore = useMobileStore()
       mobileStore.acceptedMobilePushId = false
       console.log('logoutPushId')

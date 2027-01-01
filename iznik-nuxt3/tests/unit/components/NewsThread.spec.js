@@ -25,6 +25,7 @@ const {
   mockConvertToStory,
   mockHide,
   mockUnhide,
+  mockPutBack,
   mockTeamFetch,
   mockMuteOnChitChat,
   mockUnMuteOnChitChat,
@@ -69,6 +70,7 @@ const {
     mockConvertToStory: vi.fn(),
     mockHide: vi.fn(),
     mockUnhide: vi.fn(),
+    mockPutBack: vi.fn(),
     mockTeamFetch: vi.fn(),
     mockMuteOnChitChat: vi.fn(),
     mockUnMuteOnChitChat: vi.fn(),
@@ -88,6 +90,7 @@ const mockNewsfeedStore = {
   convertToStory: mockConvertToStory,
   hide: mockHide,
   unhide: mockUnhide,
+  putBack: mockPutBack,
   // Advisory duplicate-of-their-own-post lookup, moderators only. Defaults to
   // "no duplicate" so existing cases render the thread unchanged.
   duplicate: vi.fn().mockResolvedValue(null),
@@ -566,6 +569,26 @@ describe('NewsThread', () => {
     })
   })
 
+  describe('reported thread', () => {
+    it('says it is hidden because of a report, and puts it back', async () => {
+      mockNewsfeed.value.reported = true
+      const wrapper = await createWrapper()
+      expect(wrapper.text()).toContain('Someone reported this')
+
+      const button = wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Put back')
+      await button.trigger('click')
+      expect(mockPutBack).toHaveBeenCalledWith(1)
+    })
+
+    it('says nothing when the server does not mark it', async () => {
+      const wrapper = await createWrapper()
+      expect(wrapper.text()).not.toContain('Someone reported this')
+      expect(wrapper.text()).not.toContain('Put back')
+    })
+  })
+
   describe('dropdown menu', () => {
     it('renders dropdown menu', async () => {
       const wrapper = await createWrapper()
@@ -621,6 +644,25 @@ describe('NewsThread', () => {
       const wrapper = await createWrapper()
       expect(wrapper.text()).toContain('Edit')
     })
+
+    it.each([
+      ['a moderator', false, false],
+      ['a ChitChat moderator', true, true],
+    ])(
+      'offers Edit and Delete on a Freegle alert to %s: %s',
+      async (_, chitChat, offered) => {
+        mockNewsfeed.value.userid = 100
+        mockNewsfeed.value.type = 'Alert'
+        mockMe.value.id = 1
+        mockMe.value.systemrole = SYSTEMROLE_MODERATOR
+        mockChitChatMod.value = chitChat
+        const wrapper = await createWrapper()
+        const items = wrapper.findAll('.dropdown-item').map((i) => i.text())
+        expect(items.includes('Edit')).toBe(offered)
+        expect(items.includes('Delete this thread')).toBe(offered)
+        mockChitChatMod.value = false
+      }
+    )
 
     it('hides Edit option for non-owner non-moderator', async () => {
       mockNewsfeed.value.userid = 100

@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 
 // ringRow makes one reach row's lane slots, rasterising the named lanes' WKT
 // into the base64 cell sets overflow_cells stores.
-func ringRow(t *testing.T, msgid int64, rings map[string]string) overflowRowScan {
+func ringRow(t testing.TB, msgid int64, rings map[string]string) overflowRowScan {
 	t.Helper()
 	lanes := overflowLaneOrder()
 	r := newOverflowRowScan(len(lanes))
@@ -193,7 +194,7 @@ func TestBuildOverflowItems_SkipsUndecodableLanes(t *testing.T) {
 
 // ringCellsB64 rasterises a ring WKT the way the batch does - through the ONE
 // encoder - and base64s it the way overflow_cells stores it.
-func ringCellsB64(t *testing.T, wkt string) string {
+func ringCellsB64(t testing.TB, wkt string) string {
 	t.Helper()
 	cs, err := cellset.FromPolygonWKT(wkt)
 	if err != nil {
@@ -284,6 +285,108 @@ func TestReachOverflowContaining(t *testing.T) {
 	}
 	if len(in)+len(partial) == 0 {
 		t.Fatal("a near-edge point inside the ring must still be reported")
+	}
+}
+
+// ringsAt is an index of posts whose rings are the square from 0,0 to 0.01,0.01, one for each lane named.
+func ringsAt(t testing.TB, posts map[int64][]string) *Index {
+	t.Helper()
+	idx, err := CreateIndex(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { idx.Close() })
+	var items []Item
+	for msgid, lanes := range posts {
+		rings := map[string]string{}
+		for _, lane := range lanes {
+			rings[lane] = "POLYGON((0 0, 0.01 0, 0.01 0.01, 0 0.01, 0 0))"
+		}
+		items = append(items, buildOverflowItems(ringRow(t, msgid, rings), overflowLaneOrder())...)
+	}
+	if err := InsertItems(idx, items, nil); err != nil {
+		t.Fatal(err)
+	}
+	return idx
+}
+
+// What every page and mail asks: which posts admit a member of these lanes? Answered as plain msgids.
+func TestReachOverflowContainingFiltered(t *testing.T) {
+	idx := ringsAt(t, map[int64][]string{
+		1001: {"$.rural.sparse"},
+		1002: {"$.rural.dense"},
+		1003: {"$.rural.sparse", "$.cluster.w1", "$.cluster.w3"},
+	})
+	d := &ReachOverflowDataset{}
+
+	for _, tc := range []struct {
+		name  string
+		lng   float64
+		lanes []string
+		want  []int64
+	}{
+		{"one lane", 0.005, []string{"$.rural.sparse"}, []int64{1001, 1003}},
+		{"another", 0.005, []string{"$.rural.dense"}, []int64{1002}},
+		{"a post that fits twice is given once", 0.005, []string{"$.rural.sparse", "$.cluster.w1", "$.cluster.w3"}, []int64{1001, 1003}},
+		{"a lane nobody has", 0.005, []string{"$.rural.medium"}, nil},
+		{"outside every ring", 50, []string{"$.rural.sparse", "$.rural.dense"}, nil},
+		{"no lanes", 0.005, nil, nil},
+	} {
+		in, _, err := d.ContainingFiltered(idx, tc.lng, 0.005, tc.lanes)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		slices.Sort(in)
+		if !slices.Equal(in, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, in, tc.want)
+		}
+	}
+
+	if _, _, err := d.ContainingFiltered(idx, 0.005, 0.005, []string{"$.rural.sparse", "$.nonsense"}); err == nil {
+		t.Error("a lane the index does not know must be an error, not nobody")
+	}
+}
+
+// Most rings around a city are for members of other lanes. Their grids must not be read at all.
+func TestReachOverflowDoesNotReadTheGridsOfOtherLanes(t *testing.T) {
+	posts := map[int64][]string{1: {"$.rural.dense"}}
+	d := &ReachOverflowDataset{}
+	allocs := func() float64 {
+		idx := ringsAt(t, posts)
+		return testing.AllocsPerRun(5, func() {
+			if in, _, err := d.ContainingFiltered(idx, 0.005, 0.005, []string{"$.rural.dense"}); err != nil || len(in) != 1 {
+				t.Fatalf("in=%v err=%v", in, err)
+			}
+		})
+	}
+	alone := allocs()
+	for msgid := int64(2); msgid <= 300; msgid++ {
+		posts[msgid] = []string{"$.rural.sparse"}
+	}
+	if among := allocs(); among > alone+50 {
+		t.Fatalf("a look-up among 299 rings of another lane made %v allocations, and %v without them", among, alone)
+	}
+}
+
+// The numbers found at a point in London on 2026-12-29: 29 rings in the member's lane, 16,790 in others.
+func BenchmarkReachOverflowContainingFilteredInLondon(b *testing.B) {
+	posts := map[int64][]string{}
+	for msgid := int64(1); msgid <= 16819; msgid++ {
+		posts[msgid] = []string{"$.rural.sparse"}
+		if msgid <= 29 {
+			posts[msgid] = []string{"$.rural.dense"}
+		}
+	}
+	idx := ringsAt(b, posts)
+	d := &ReachOverflowDataset{}
+	for _, lane := range []string{"$.rural.dense", "$.rural.sparse"} {
+		b.Run(lane, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				if _, _, err := d.ContainingFiltered(idx, 0.005, 0.005, []string{lane}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 
