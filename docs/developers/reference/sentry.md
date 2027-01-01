@@ -83,7 +83,8 @@ The map server refuses that, so the drawn map would never show.
 
 When the drawn map cannot be had, people see the picture tiles and would not know. `report` in
 `composables/useMapLayer.js` sends an error named "Drawn map did not load:" and the kind of fault, once in a visit for
-each kind. What each one means: [Map data](../../ops/runbooks/map-data.md).
+each kind. Sentry only starts once the cookie banner has been dealt with, so the error is kept until then, for ten
+minutes at most. What each one means: [Map data](../../ops/runbooks/map-data.md).
 
 ## Working an issue
 

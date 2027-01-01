@@ -33,12 +33,21 @@ function report({ fault, detail }, address) {
   // Without a connection no map loads, and nothing is wrong with this one. Search engines leave when they like.
   if (reported.has(fault) || navigator.onLine === false || isCrawler()) return
   reported.add(fault)
-  Sentry.captureMessage(`Drawn map did not load: ${fault}`, {
-    level: 'error',
-    fingerprint: ['drawn-map', fault],
-    tags: { map_fault: fault },
-    extra: { detail, address },
-  })
+  whenSentryStarts(() =>
+    Sentry.captureMessage(`Drawn map did not load: ${fault}`, {
+      level: 'error',
+      fingerprint: ['drawn-map', fault],
+      tags: { map_fault: fault },
+      extra: { detail, address },
+    })
+  )
+}
+
+// Sentry starts once the cookie banner has been dealt with (plugins/sentry.client.ts), which is often after the
+// first map. Before that it drops what it is told. Looks once a second for ten minutes.
+function whenSentryStarts(send, looks = 600) {
+  if (Sentry.getClient()) send()
+  else if (looks) setTimeout(whenSentryStarts, 1000, send, looks - 1)
 }
 
 // Nobody was looking at the page, or it was asleep, so that a timer says nothing about the map.

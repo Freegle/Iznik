@@ -3,8 +3,11 @@ import { join, relative } from 'node:path'
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { captureMessage } = vi.hoisted(() => ({ captureMessage: vi.fn() }))
-vi.mock('@sentry/vue', () => ({ captureMessage }))
+const { captureMessage, getClient } = vi.hoisted(() => ({
+  captureMessage: vi.fn(),
+  getClient: vi.fn(),
+}))
+vi.mock('@sentry/vue', () => ({ captureMessage, getClient }))
 // `tileloadstart` is the map asking for a tile, and `tileload` is the library saying that it has drawn one.
 let paint = async () => {}
 const leafletLayer = vi.fn((options) => {
@@ -58,6 +61,7 @@ describe('mapBackground', () => {
     vi.resetModules()
     leafletLayer.mockClear()
     captureMessage.mockClear()
+    getClient.mockReturnValue({})
     paint = async () => {}
     config = { OSM_MAP: ADDRESS, OSM_TILE: PICTURES }
     globalThis.__testRuntimeConfig = () => ({ public: config })
@@ -404,6 +408,36 @@ describe('mapBackground', () => {
     expect(told().map(([fault]) => fault)).toEqual([
       'the map data came but nothing was drawn',
     ])
+  })
+
+  it('keeps what it has to tell until Sentry starts, which waits for the cookie banner', async () => {
+    vi.useFakeTimers()
+    getClient.mockReturnValue(undefined)
+    vi.stubGlobal(
+      'fetch',
+      server(() => json('<html>', false))
+    )
+    const { map } = show()
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(map.map((l) => l.url)).toEqual([PICTURES])
+    expect(captureMessage).not.toHaveBeenCalled()
+    getClient.mockReturnValue({})
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(told().map(([fault]) => fault)).toEqual([
+      'the map server answered with an error',
+    ])
+  })
+
+  it('gives up waiting for Sentry after ten minutes', async () => {
+    vi.useFakeTimers()
+    getClient.mockReturnValue(undefined)
+    vi.stubGlobal(
+      'fetch',
+      server(() => json('<html>', false))
+    )
+    show()
+    await vi.advanceTimersByTimeAsync(11 * 60 * 1000)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   // A map that has its data and has drawn nothing yet.
