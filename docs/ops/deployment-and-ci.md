@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-31
+last_reviewed: 2027-01-01
 owner: Freegle dev team
 covers:
   - docs/ops/reference/circleci.md
@@ -59,6 +59,10 @@ flowchart LR
    `production` branch with different build commands:
    - the **member site** (ilovefreegle.org) with `npm run build`, and
    - **ModTools** (modtools.org) with `cd modtools && npm run build`.
+
+   A site is only built when its code has changed since its last build. For ModTools that is anything in
+   `iznik-nuxt3`, because it shares the website's code (`ignore` in `iznik-nuxt3/modtools/netlify.toml`). Netlify
+   lists a build that it skipped as failed, and its log ends with "Canceled build due to no content change".
 4. **Backend services** (the Go and PHP APIs and the Laravel batch app) deploy through
    their own path, separate from the Netlify frontend flow.
 
