@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-28
+last_reviewed: 2027-01-01
 owner: Freegle ops
 covers:
   - scripts/maintenance/freegle-map-update
@@ -7,6 +7,8 @@ covers:
   - scripts/maintenance/freegle-map-file
   - scripts/maintenance/systemd/freegle-map-file.*
   - scripts/maintenance/map-build/**
+  - iznik-nuxt3/composables/useMapLayer.js
+  - iznik-nuxt3/composables/mapStyle.js
 ---
 
 # Map data
@@ -102,6 +104,33 @@ are not here: the program's source, from GitHub, and the land cover, which has n
    ```
 
 5. Turn it on when you are ready: `scripts/maintenance/freegle-map-file on`.
+
+### Which map is a page showing?
+
+Look at the corner of the map. A drawn map ends with "OpenStreetMap contributors, ESA". The picture tiles do not mention
+ESA.
+
+### When the site keeps to the picture tiles
+
+People see the picture tiles whenever the drawn map cannot be had, so nobody would say that it had failed. Sentry has an
+error for each kind of fault, once in a visit, named "Drawn map did not load:" and then:
+
+| Fault | What to look at |
+|---|---|
+| no answer from the map server | the map server, or the person's own connection. It is asked twice before this is said |
+| the map server answered with an error, did not answer with JSON, or named a map we do not understand | `current.json` |
+| it took more than 3 seconds | the detail says whether it was waiting for the map server or for the drawing code. A few are slow connections |
+| the drawing code did not load, or failed | the website's own files, or the browser |
+| there was no map data | the map file, and the container `map-data`. It is asked for twice, or waited for 20 seconds, before this is said |
+| the map data came but nothing was drawn | the browser: it could not draw on a canvas |
+
+Nothing is reported when the drawn map is switched off, the device is offline, nobody is looking at the page, or the
+visitor is a search engine. Nor is the weekly change, when a new map file replaces the one that an open page is using.
+
+If the switch is on and `--check` is happy, the usual cause of "no answer" is an extra header on the request for the map.
+The browser then asks the map server for permission first (`OPTIONS`) and gets a 405. Sentry did this until
+`tracePropagationTargets` in `iznik-nuxt3/plugins/sentry.client.ts` left out `tiles.ilovefreegle.org`. If the map moves to
+another address, leave that one out too.
 
 ### How it looks, and what it leaves out
 

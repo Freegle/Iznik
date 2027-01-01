@@ -168,6 +168,27 @@ describe('plugins/sentry.client', () => {
     expect(ctxFn()).toEqual({ page_id: 'page_1' })
   })
 
+  // A header on a request to another site makes the browser ask that site for permission first. The map server
+  // does not answer that, so the drawn map would never be used, and it would cost a request for every tile.
+  it('adds trace headers to requests to our API, and not to requests for the map', async () => {
+    await runPlugin()
+    const targets = mockInit.mock.calls[0][0].tracePropagationTargets
+    const traced = (url) =>
+      targets.some((t) =>
+        typeof t === 'string' ? url.includes(t) : t.test(url)
+      )
+    expect(traced('https://api.ilovefreegle.org/apiv2/message/1')).toBe(true)
+    expect(traced('https://www.ilovefreegle.org/api/x')).toBe(true)
+    expect(traced('/api/x')).toBe(true)
+    expect(traced('http://apiv2.localhost/api/online')).toBe(true)
+    expect(traced('https://tiles.ilovefreegle.org/map/current.json')).toBe(
+      false
+    )
+    expect(
+      traced('https://tiles.ilovefreegle.org/map/uk-20261227/9/255/170.mvt')
+    ).toBe(false)
+  })
+
   it('passes the router into browserTracingIntegration', async () => {
     const Sentry = await import('@sentry/vue')
     await runPlugin()

@@ -71,7 +71,6 @@ describe('MessageMap', () => {
         stubs: {
           // Stub all leaflet components to prevent template rendering errors
           'l-map': true,
-          'l-tile-layer': true,
           'l-marker': true,
           'l-icon': true,
           'l-geo-json': true,

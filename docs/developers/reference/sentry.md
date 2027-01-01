@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-12-30
+last_reviewed: 2027-01-01
 owner: Freegle dev team
 covers:
   - iznik-nuxt3/plugins/sentry.client.ts
@@ -72,6 +72,19 @@ without that evidence is how a real fault gets hidden: do not add one on a hunch
 The environment comes from `sentryEnvironment` in `iznik-nuxt3/config.js`. The store builds of
 the app are made on CircleCI, so `APP_ENV` is read before `CIRCLECI`; otherwise the app in
 members' hands reports itself as `ci`.
+
+## Trace headers
+
+`tracePropagationTargets` in `sentry.client.ts` says which requests carry Sentry's trace headers: ours, but not those to
+`tiles.ilovefreegle.org`. A header on a request to another site makes the browser ask that site for permission first.
+The map server refuses that, so the drawn map would never show.
+
+## The drawn map
+
+When the drawn map cannot be had, people see the picture tiles and would not know. `report` in
+`composables/useMapLayer.js` sends an error named "Drawn map did not load:" and the kind of fault, once in a visit for
+each kind. Sentry only starts once the cookie banner has been dealt with, so the error is kept until then, for ten
+minutes at most. What each one means: [Map data](../../ops/runbooks/map-data.md).
 
 ## Working an issue
 

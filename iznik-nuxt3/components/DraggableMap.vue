@@ -26,7 +26,7 @@
             @ready="ready"
             @moveend="idle"
           >
-            <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+            <MapBackground />
             <l-marker :lat-lng="center" :interactive="false" />
           </l-map>
         </client-only>
@@ -38,7 +38,7 @@
 import { ref, computed, onMounted, onBeforeMount, nextTick } from 'vue'
 import 'leaflet-control-geocoder/dist/Control.Geocoder.css'
 import SpinButton from './SpinButton'
-import { attribution, osmtile, loadLeaflet } from '~/composables/useMap'
+import { loadLeaflet } from '~/composables/useMap'
 import { MAX_MAP_ZOOM } from '~/constants'
 import { useRuntimeConfig } from '#app'
 

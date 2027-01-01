@@ -4,8 +4,6 @@ import { defineComponent, h, Suspense } from 'vue'
 import DraggableMap from '~/components/DraggableMap.vue'
 
 vi.mock('~/composables/useMap', () => ({
-  attribution: () => '&copy; OpenStreetMap contributors',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   loadLeaflet: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -97,11 +95,6 @@ describe('DraggableMap', () => {
               }
             },
           },
-          'l-tile-layer': {
-            name: 'LTileLayer',
-            template: '<div class="l-tile-layer" :data-url="url" />',
-            props: ['url', 'attribution'],
-          },
           'l-marker': {
             name: 'LMarker',
             template: '<div class="l-marker"><slot /></div>',
@@ -149,9 +142,9 @@ describe('DraggableMap', () => {
       expect(wrapper.find('.l-map').exists()).toBe(true)
     })
 
-    it('renders tile layer', async () => {
+    it('has the map behind it', async () => {
       const wrapper = await createWrapper()
-      expect(wrapper.find('.l-tile-layer').exists()).toBe(true)
+      expect(wrapper.find('.map-background').exists()).toBe(true)
     })
 
     it('renders marker', async () => {
@@ -190,14 +183,6 @@ describe('DraggableMap', () => {
     it('accepts maxZoom prop', async () => {
       const wrapper = await createWrapper({ maxZoom: 16 })
       expect(wrapper.find('.l-map').exists()).toBe(true)
-    })
-  })
-
-  describe('tile layer', () => {
-    it('uses OpenStreetMap tiles', async () => {
-      const wrapper = await createWrapper()
-      const tileLayer = wrapper.find('.l-tile-layer')
-      expect(tileLayer.attributes('data-url')).toContain('openstreetmap')
     })
   })
 

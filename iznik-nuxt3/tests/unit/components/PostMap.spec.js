@@ -113,8 +113,6 @@ vi.mock('~/composables/useMe', () => ({
 vi.mock('~/composables/useMap', () => ({
   calculateMapHeight: vi.fn(() => 400),
   loadLeaflet: vi.fn().mockResolvedValue(undefined),
-  attribution: () => '&copy; OpenStreetMap contributors',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
 }))
 
 // Mock runtime config
@@ -287,11 +285,6 @@ describe('PostMap', () => {
               return { leafletObject }
             },
           },
-          'l-tile-layer': {
-            name: 'LTileLayer',
-            template: '<div class="l-tile-layer" :data-url="url" />',
-            props: ['url', 'attribution'],
-          },
           'l-marker': {
             name: 'LMarker',
             template:
@@ -350,9 +343,9 @@ describe('PostMap', () => {
       expect(wrapper.exists()).toBe(true)
     })
 
-    it('renders tile layer', async () => {
+    it('has the map behind it', async () => {
       const wrapper = await createWrapper()
-      expect(wrapper.find('.l-tile-layer').exists()).toBe(true)
+      expect(wrapper.find('.map-background').exists()).toBe(true)
     })
 
     it('renders with mapbox container class', async () => {
@@ -1062,14 +1055,6 @@ describe('PostMap', () => {
       expect(map.props('options')).toMatchObject({
         touchZoom: true,
       })
-    })
-  })
-
-  describe('tile layer', () => {
-    it('uses OpenStreetMap tiles', async () => {
-      const wrapper = await createWrapper()
-      const tileLayer = wrapper.find('.l-tile-layer')
-      expect(tileLayer.attributes('data-url')).toContain('openstreetmap')
     })
   })
 

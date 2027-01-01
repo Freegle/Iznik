@@ -290,7 +290,7 @@
                   :max-zoom="maxZoom"
                   @ready="idle"
                 >
-                  <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+                  <MapBackground />
                   <GroupMarker
                     v-for="g in markers"
                     :key="'marker-' + g.id + '-' + zoom"
@@ -423,7 +423,7 @@ import {
   useRuntimeConfig,
 } from '#imports'
 import OurDatePicker from '~/components/OurDatePicker.vue'
-import { loadLeaflet, attribution, osmtile } from '~/composables/useMap'
+import { loadLeaflet } from '~/composables/useMap'
 import { useAuthorityStore } from '~/stores/authority'
 import { MAX_MAP_ZOOM } from '~/constants'
 import StatsImpact from '~/components/StatsImpact.vue'
