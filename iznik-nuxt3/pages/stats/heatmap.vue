@@ -28,7 +28,7 @@
           :min-zoom="minZoom"
           :max-zoom="maxZoom"
         >
-          <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+          <MapBackground />
           <LeafletHeatmap
             v-if="weightedData?.length && zoom"
             :lat-lngs="weightedData"
@@ -58,7 +58,7 @@ import {
   useHead,
   useRuntimeConfig,
 } from '#imports'
-import { loadLeaflet, attribution, osmtile } from '~/composables/useMap'
+import { loadLeaflet } from '~/composables/useMap'
 import { useStatsStore } from '~/stores/stats'
 import { buildHead } from '~/composables/useBuildHead'
 

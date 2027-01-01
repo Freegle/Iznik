@@ -153,7 +153,13 @@ export default defineNuxtPlugin((nuxtApp) => {
           Sentry.httpClientIntegration(),
           Sentry.extraErrorDataIntegration(),
         ],
-        tracePropagationTargets: ['localhost', 'ilovefreegle.org', /^\//],
+        // Not the map server. A header of ours on a request to another site makes the browser ask that site for
+        // permission first: a second request for every tile, which the map server does not answer.
+        tracePropagationTargets: [
+          'localhost',
+          /^https?:\/\/(?!tiles\.)[^/]*ilovefreegle\.org/,
+          /^\//,
+        ],
         logErrors: false, // Note that this doesn't seem to work with nuxt 3
         tracesSampleRate: config.public.SENTRY_TRACES_SAMPLE_RATE || 1.0, // Sentry recommends adjusting this value in production
         debug: config.public.SENTRY_ENABLE_DEBUG || false, // Enable debug mode

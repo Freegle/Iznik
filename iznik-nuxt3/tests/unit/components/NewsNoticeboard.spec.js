@@ -32,10 +32,7 @@ vi.mock('~/composables/useTwem', () => ({
   twem: (text) => text,
 }))
 
-vi.mock('~/composables/useMap', () => ({
-  attribution: () => 'Map attribution',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-}))
+vi.mock('~/composables/useMap', () => ({}))
 
 vi.mock('~/constants', () => ({
   MAX_MAP_ZOOM: 18,
@@ -114,10 +111,6 @@ describe('NewsNoticeboard', () => {
           'l-map': {
             template: '<div class="l-map"><slot /></div>',
             props: ['zoom', 'maxZoom', 'center', 'style'],
-          },
-          'l-tile-layer': {
-            template: '<div class="l-tile-layer" />',
-            props: ['url', 'attribution'],
           },
           'l-marker': {
             template: '<div class="l-marker" />',
@@ -200,9 +193,9 @@ describe('NewsNoticeboard', () => {
       expect(wrapper.find('.l-map').exists()).toBe(true)
     })
 
-    it('renders tile layer', async () => {
+    it('has the map behind it', async () => {
       const wrapper = await createWrapper()
-      expect(wrapper.find('.l-tile-layer').exists()).toBe(true)
+      expect(wrapper.find('.map-background').exists()).toBe(true)
     })
 
     it('renders marker at noticeboard location', async () => {

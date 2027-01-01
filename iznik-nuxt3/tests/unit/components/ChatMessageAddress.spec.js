@@ -50,8 +50,6 @@ vi.mock('~/composables/usePAF', () => ({
 }))
 
 vi.mock('~/composables/useMap', () => ({
-  attribution: () => '© OpenStreetMap',
-  osmtile: () => 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   INLINE_MAP_OPTIONS: { scrollWheelZoom: false, bounceAtZoomLimits: true },
 }))
 
@@ -117,10 +115,6 @@ describe('ChatMessageAddress', () => {
             template:
               '<div class="l-map" :data-zoom="zoom" :data-scrollwheelzoom="String(options && options.scrollWheelZoom)"><slot /></div>',
             props: ['zoom', 'maxZoom', 'center', 'style', 'options'],
-          },
-          'l-tile-layer': {
-            template: '<div class="l-tile-layer" />',
-            props: ['url', 'attribution'],
           },
           'l-marker': {
             template: '<div class="l-marker" />',

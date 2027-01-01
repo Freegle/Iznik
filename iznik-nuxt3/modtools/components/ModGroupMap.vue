@@ -86,7 +86,7 @@
             @moveend="idle"
           >
             <!-- centre on Dunsop Bridge so caretaker map loads -->
-            <l-tile-layer :url="osmtile()" :attribution="attribution()" />
+            <MapBackground />
             <div v-if="cga" id="cgahere">
               <l-geo-json
                 v-for="(c, i) in CGAs"
@@ -280,7 +280,6 @@ import 'leaflet/dist/leaflet.css'
 import '~/assets/css/gesture-handling.css'
 import {
   LMap,
-  LTileLayer,
   LGeoJson,
   LCircleMarker,
   LFeatureGroup,
@@ -291,7 +290,7 @@ import '@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css'
 import turfpolygon from 'turf-polygon'
 import turfintersect from 'turf-intersect'
 import ClusterMarker from '~/components/ClusterMarker'
-import { attribution, osmtile, loadLeaflet } from '~/composables/useMap'
+import { loadLeaflet } from '~/composables/useMap'
 import { useModGroupStore } from '@/stores/modgroup'
 import { useLocationStore } from '~/stores/location'
 import { POSTCODE_REGEX } from '~/constants'

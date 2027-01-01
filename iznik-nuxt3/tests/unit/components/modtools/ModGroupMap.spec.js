@@ -26,10 +26,7 @@ vi.mock('~/stores/location', () => ({
 }))
 
 // Mock the composables/useMap
-vi.mock('~/composables/useMap', () => ({
-  attribution: () => 'Test Attribution',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-}))
+vi.mock('~/composables/useMap', () => ({}))
 
 // Mock runtime config
 vi.hoisted(() => {

@@ -66,8 +66,6 @@ vi.mock('~/composables/useLinkify', () => ({
 
 // Mock map composables
 vi.mock('~/composables/useMap', () => ({
-  attribution: () => '© OpenStreetMap',
-  osmtile: () => 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   INLINE_MAP_OPTIONS: { scrollWheelZoom: false, bounceAtZoomLimits: true },
 }))
 
@@ -104,10 +102,6 @@ describe('ChatMessageText', () => {
             template:
               '<div class="l-map" :data-scrollwheelzoom="String(options && options.scrollWheelZoom)"><slot /></div>',
             props: ['zoom', 'maxZoom', 'center', 'style', 'options'],
-          },
-          'l-tile-layer': {
-            template: '<div class="l-tile-layer"></div>',
-            props: ['url', 'attribution'],
           },
           'l-marker': {
             template: '<div class="l-marker"></div>',

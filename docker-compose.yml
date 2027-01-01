@@ -1372,6 +1372,8 @@ services:
     restart: "no"
     environment:
       - IZNIK_API_V2=http://apiv2.localhost:${PORT_TRAEFIK_HTTP:-80}/api
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       - IMAGE_DELIVERY=http://delivery.localhost:${PORT_TRAEFIK_HTTP:-80}
       - TUS_UPLOADER=http://tusd.localhost:${PORT_TRAEFIK_HTTP:-80}/tus/
       - USER_SITE=http://freegle-dev-local.localhost:${PORT_FREEGLE_DEV_LOCAL:-3002}
@@ -1427,6 +1429,8 @@ services:
     environment:
       # LIVE/Production APIs - REAL DATA!
       - IZNIK_API_V2=${LIVE_FREEGLE_API_V2:-https://api.ilovefreegle.org/apiv2}
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       # Use production delivery and USER_SITE - local delivery won't work
       # from mobile devices since they can't resolve localhost hostnames
       - IMAGE_DELIVERY=https://delivery.ilovefreegle.org
@@ -1485,6 +1489,8 @@ services:
       start_period: 900s  # 15 minutes for npm run build
     environment:
       - IZNIK_API_V2=${PROD_FREEGLE_API_V2:-http://apiv2.localhost:${PORT_TRAEFIK_HTTP:-80}/api}
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       - IMAGE_DELIVERY=http://delivery.localhost:${PORT_TRAEFIK_HTTP:-80}
       - TUS_UPLOADER=http://tusd.localhost:${PORT_TRAEFIK_HTTP:-80}/tus/
       - USER_SITE=http://freegle-prod-local.localhost:${PORT_FREEGLE_PROD_LOCAL:-3012}
@@ -1548,6 +1554,8 @@ services:
       - TUSD_URL=http://tusd:8080
       - USER_SITE=http://modtools-dev-local.localhost:${PORT_MODTOOLS_DEV_LOCAL:-3003}
       - OSM_TILE=https://tiles.ilovefreegle.org/tile/{z}/{x}/{y}.png
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       - NITRO_PRESET=node-server
       - NUXT_DEV_MODE=true
       - NUXT_SSR_LOG=false
@@ -1606,6 +1614,8 @@ services:
       - TUS_UPLOADER=https://uploads.ilovefreegle.org:8080
       - USER_SITE=https://modtools.ilovefreegle.org
       - OSM_TILE=https://tiles.ilovefreegle.org/tile/{z}/{x}/{y}.png
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       - NITRO_PRESET=node-server
       - NUXT_DEV_MODE=true
       - NUXT_SSR_LOG=false
@@ -1666,6 +1676,8 @@ services:
       - TUSD_URL=http://tusd:8080
       - USER_SITE=http://modtools-prod-local.localhost:${PORT_MODTOOLS_PROD_LOCAL:-3013}
       - OSM_TILE=https://tiles.ilovefreegle.org/tile/{z}/{x}/{y}.png
+      # Nothing: the picture tiles. A map server's current.json here has the browser draw the map.
+      - OSM_MAP=${OSM_MAP:-}
       - NITRO_PRESET=node-server
       - NUXT_DEV_MODE=false
       - NUXT_SSR_LOG=false
