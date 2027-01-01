@@ -7753,7 +7753,7 @@
   },
   "/story/{id}": {
    "get": {
-    "description": "Returns a single story by ID",
+    "description": "Returns a single story by ID. A comma-separated list of up to 20 ids returns an array of stories in the\norder asked, leaving out any that are missing or hidden, each with the author's publiclocation.",
     "tags": [
      "story"
     ],
@@ -7761,9 +7761,8 @@
     "operationId": "getStory",
     "parameters": [
      {
-      "type": "integer",
-      "format": "int64",
-      "description": "Story ID",
+      "type": "string",
+      "description": "Story ID, or comma-separated story IDs",
       "name": "id",
       "in": "path",
       "required": true
@@ -7772,6 +7771,9 @@
     "responses": {
      "200": {
       "$ref": "#/responses/storyResponse"
+     },
+     "400": {
+      "$ref": "#/responses/errorResponse"
      },
      "404": {
       "$ref": "#/responses/errorResponse"

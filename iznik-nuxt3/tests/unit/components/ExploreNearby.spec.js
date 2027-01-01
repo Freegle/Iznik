@@ -9,11 +9,13 @@ let mockSummaryList
 let mockMe
 
 const mockFetch = vi.fn()
+const mockFetchBatch = vi.fn()
 const mockOneOfMyGroups = vi.fn()
 
 vi.mock('~/stores/group', () => ({
   useGroupStore: () => ({
     fetch: mockFetch,
+    fetchBatch: mockFetchBatch,
     get summaryList() {
       return mockSummaryList
     },
@@ -122,6 +124,15 @@ describe('ExploreNearby', () => {
     const groups = wrapper.findAllComponents(MapGroup)
     expect(groups).toHaveLength(3)
     expect(groups.map((g) => g.props('id'))).toEqual([1, 2, 3])
+  })
+
+  it('asks for the nearby communities together, in one call', async () => {
+    const wrapper = createWrapper()
+    wrapper.findComponent(PlaceAutocomplete).vm.$emit('selected', MANCHESTER)
+    await flushPromises()
+
+    expect(mockFetchBatch).toHaveBeenCalledTimes(1)
+    expect(mockFetchBatch).toHaveBeenCalledWith([1, 2, 3])
   })
 
   it('shows the empty state when no community is near the place', async () => {
