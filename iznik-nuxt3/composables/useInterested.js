@@ -1,4 +1,4 @@
-import { reactive, computed, onMounted, toValue } from 'vue'
+import { reactive, ref, computed, onMounted, toValue } from 'vue'
 import api from '~/api'
 import { action } from '~/composables/useClientLog'
 
@@ -6,6 +6,10 @@ import { action } from '~/composables/useClientLog'
 // state is kept per post for the life of the page, so the two reply areas of MessageExpanded, and My
 // Posts, share one request and agree with each other.
 const states = reactive({})
+
+// Goes up each time the member marks or unmarks a post. My Posts is kept in memory while they are on
+// Browse, so its list has to hear about a mark made there.
+export const interestedChanges = ref(0)
 
 function stateFor(id) {
   if (!states[id]) {
@@ -55,6 +59,7 @@ async function set(id, interested) {
     const ret = await messageApi().setInterested(id, interested)
     s.interested = ret?.interested === true
     s.justMarked = interested && s.interested
+    interestedChanges.value++
     action(interested ? 'interested_mark' : 'interested_undo', { msgid: id })
     return true
   } catch (e) {

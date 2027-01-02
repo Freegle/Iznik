@@ -135,6 +135,7 @@ import {
   reactive,
   computed,
   onMounted,
+  onDeactivated,
   onUnmounted,
   watch,
   nextTick,
@@ -554,6 +555,11 @@ onMounted(() => {
   // Capture phase, so Escape reaches us before the modal we are covering.
   window.addEventListener('keydown', handleKeydown, true)
 })
+
+// We are drawn at the end of <body>, which parking a kept-alive page (My Posts)
+// does not touch, so without this we would stay on top of the next page, for
+// example when the member taps a notification with a photo open.
+onDeactivated(close)
 
 onUnmounted(() => {
   // Restore body scroll

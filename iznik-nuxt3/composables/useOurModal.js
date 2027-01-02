@@ -1,4 +1,5 @@
 import { ref, onMounted, onUnmounted, nextTick, useRouter } from '#imports'
+import { onDeactivated } from 'vue'
 
 export function useOurModal(options = {}) {
   // autoShow (default true): show the modal as soon as it mounts. Most modals
@@ -30,6 +31,17 @@ export function useOurModal(options = {}) {
     modal.value?.hide()
     isShown.value = false
   }
+
+  // A page kept alive while the member is elsewhere (My Posts) can be left with
+  // this modal open: a ?noguard=true navigation, such as Message in a member's
+  // profile, skips the guard below. The modal is drawn at the end of <body>,
+  // which parking the page does not touch, so left open it would sit over the
+  // next page and stop the navigation after that.
+  onDeactivated(() => {
+    if (isShown.value) {
+      hide()
+    }
+  })
 
   const unregisterNavigationGuard = useRouter().beforeEach((to, from, next) => {
     if (isShown.value) {

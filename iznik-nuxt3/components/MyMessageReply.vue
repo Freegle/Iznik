@@ -1,5 +1,15 @@
 <template>
-  <div :class="['reply-mobile', { 'reply-mobile--promised': promised }]">
+  <div
+    ref="row"
+    :class="[
+      'reply-mobile',
+      {
+        'reply-mobile--promised': promised,
+        'reply-mobile--returned': returnedFromChat,
+      },
+    ]"
+    @animationend.self="returnedFromChat = false"
+  >
     <!-- Chat bubble with avatar and name inside -->
     <div
       v-if="chat?.snippet"
@@ -125,13 +135,14 @@
 </template>
 
 <script setup>
-import { defineAsyncComponent, ref, computed, watch } from 'vue'
+import { defineAsyncComponent, ref, computed, watch, onActivated } from 'vue'
 import dayjs from 'dayjs'
 import { useUserStore } from '~/stores/user'
 import { useChatStore } from '~/stores/chat'
 import { useRouter } from '#imports'
 import { timeagoShort } from '~/composables/useTimeFormat'
 import ProfileImage from '~/components/ProfileImage'
+import { setReturnAnchor } from '~/composables/useMyPostsReturn'
 import SupporterInfo from '~/components/SupporterInfo'
 
 const UserRatings = defineAsyncComponent(
@@ -282,9 +293,29 @@ watch(
   { immediate: true }
 )
 
-function openChat() {
-  router.push('/chats/' + chat.value?.id)
+// My Posts is kept alive, so coming Back from the chat shows this row again,
+// put back where it was on screen. A brief highlight says which one.
+const row = ref(null)
+const returnedFromChat = ref(false)
+let openedChat = false
+
+async function openChat() {
+  openedChat = true
+  setReturnAnchor(row.value)
+  const failure = await router.push('/chats/' + chat.value?.id)
+  if (failure) {
+    // Stopped by a guard: the member never left, so there is nothing to mark.
+    openedChat = false
+    setReturnAnchor(null)
+  }
 }
+
+onActivated(() => {
+  if (openedChat) {
+    openedChat = false
+    returnedFromChat.value = true
+  }
+})
 
 function openProfile() {
   showProfileModal.value = true
@@ -317,6 +348,22 @@ function unpromise() {
 
   &--promised {
     background: rgba($color-green-background, 0.06);
+  }
+
+  /* A colour fade, not movement, so it also runs with reduced motion; the
+     class is removed when it ends. */
+  &--returned {
+    animation: reply-returned 2s ease-out;
+  }
+}
+
+@keyframes reply-returned {
+  0%,
+  40% {
+    background-color: $color-yellow-1;
+  }
+  100% {
+    background-color: white;
   }
 }
 

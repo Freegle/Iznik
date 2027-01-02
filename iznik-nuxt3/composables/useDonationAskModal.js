@@ -4,6 +4,12 @@ import { useRuntimeConfig } from '#app'
 import Api from '~/api'
 import { useMobileStore } from '~/stores/mobile'
 import { donationAsksPaused } from '~/composables/useDonationAsks'
+import {
+  getCurrentInstance,
+  onActivated,
+  onDeactivated,
+  onBeforeUnmount,
+} from 'vue'
 
 export function useDonationAskModal(requestedVariant = null) {
   const authStore = useAuthStore()
@@ -16,7 +22,16 @@ export function useDonationAskModal(requestedVariant = null) {
 
   const { $bus } = useNuxtApp()
 
-  $bus.$on('outcome', (params) => {
+  // A page that is kept alive (My Posts) is still mounted while the member is
+  // on another page that asks too, so only the page on screen answers, and a
+  // page that goes away stops listening.
+  let onScreen = true
+
+  function onOutcome(params) {
+    if (!onScreen) {
+      return
+    }
+
     groupId.value = params.groupid
     const { outcome } = params
 
@@ -33,7 +48,21 @@ export function useDonationAskModal(requestedVariant = null) {
         show()
       }
     }
-  })
+  }
+
+  $bus.$on('outcome', onOutcome)
+
+  if (getCurrentInstance()) {
+    onDeactivated(() => {
+      onScreen = false
+    })
+    onActivated(() => {
+      onScreen = true
+    })
+    onBeforeUnmount(() => {
+      $bus.$off?.('outcome', onOutcome)
+    })
+  }
 
   const showDonationAskModal = ref(false)
   async function show(requestedVariant) {
